@@ -11,7 +11,7 @@ date (e.g. open interest and positions) has one measure per number.
 """
 
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -84,7 +84,7 @@ class Source(_Strict):
     api_key_env: str | None = None
 
     @model_validator(mode="after")
-    def _partitions_match_url(self) -> Source:
+    def _partitions_match_url(self) -> Self:
         yearly = isinstance(self.partitions, YearlyPartitions)
         monthly = isinstance(self.partitions, MonthlyPartitions)
         if yearly != ("{year}" in self.url):
@@ -176,7 +176,7 @@ class RangeCheck(_Strict):
     severity: Severity = "error"
 
     @model_validator(mode="after")
-    def _ordered(self) -> RangeCheck:
+    def _ordered(self) -> Self:
         if self.min >= self.max:
             raise ValueError(f"range min ({self.min}) must be below max ({self.max})")
         return self
@@ -269,7 +269,7 @@ class Contract(_Strict):
         return self.frequency in SUB_DAILY
 
     @model_validator(mode="after")
-    def _consistent(self) -> Contract:
+    def _consistent(self) -> Self:
         if len(set(self.measures)) != len(self.measures):
             raise ValueError(f"duplicate measures: {self.measures}")
         if isinstance(self.unit, dict) and set(self.unit) != set(self.measures):

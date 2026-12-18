@@ -1,0 +1,51 @@
+# merx on Microsoft Fabric
+
+The same raw zone and the same parsers as the main system, run on Microsoft Fabric: a
+lakehouse in OneLake, Spark notebooks, and a Data Factory pipeline. The main system
+stays as it is; this is a second runtime for the engine's first steps, checked against
+the first one row for row.
+
+```
+public sources ──(pl_merx_ingest: Copy activities)──▶ Files/raw/…  ◀── raw history (upload-raw)
+                                                          │
+                                         nb_bronze (merx's own readers on Spark executors)
+                                                          ▼
+                                   bronze.raw_files   bronze.observations (every version)
+                                                          │
+                                         nb_staged (newest direct file per partition)
+                                                          ▼
+                                   silver.staged ──▶ parity with the main system's staged tables
+```
+
+| Item | What it is |
+|---|---|
+| `lh_merx` | A lakehouse with schemas. `Files/raw` mirrors the raw zone's layout; `Files/code` holds merx's code zip, contracts and reference files; `Files/meta` holds the main system's manifest and staged export. |
+| `nb_bronze` | Parses each raw file once with `merx.engine.formats` and appends to `bronze.raw_files` and `bronze.observations`. Incremental and rerunnable. |
+| `nb_staged` | Rebuilds `silver.staged` (the newest direct download per dataset and partition) and, when the export is present, compares it with the main system. |
+| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, then runs both notebooks. The file lists are generated from the contracts at deploy time. |
+
+What the pipeline fetches and what it does not is explained in
+[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 and D-035 in
+[`docs/DECISIONS.md`](../docs/DECISIONS.md).
+
+## Running it
+
+From the repository root, with the main package's virtual environment:
+
+```bash
+pip install -e fabric          # adds msal, msal-extensions, requests
+# .env: MERX_FABRIC_WORKSPACE, MERX_FABRIC_CAPACITY (see .env.example)
+python -m merx_fabric.cli login          # browser sign-in, cached and encrypted at rest
+python -m merx_fabric.cli setup          # workspace, lakehouse, one HTTP connection per host
+python -m merx_fabric.cli upload-code    # merx's code, contracts, reference files
+python -m merx_fabric.cli upload-raw <data dir>   # raw/, its manifest, its staged tables
+python -m merx_fabric.cli deploy         # notebooks and the pipeline
+python -m merx_fabric.cli run nb_bronze
+python -m merx_fabric.cli run nb_staged
+python -m merx_fabric.cli parity         # silver.staged against the main system
+python -m merx_fabric.cli run pl_merx_ingest      # today's files, then bronze and silver
+```
+
+The capacity must be running; the tool reports its state and never starts or stops it.
+After a change to the contracts, `render` regenerates the pipeline file (a test fails
+until it is in step) and `deploy` sends it.

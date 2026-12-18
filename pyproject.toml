@@ -47,7 +47,7 @@ packages = ["src/merx"]
 module_name = "merx.orchestration.definitions"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "fabric/tests"]
 addopts = "-ra"
 
 [tool.ruff]
@@ -56,3 +56,8 @@ target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Fabric notebooks: `spark` and `notebookutils` are provided by the runtime, and the
+# merx import has to follow the cell that puts its zip on the import path.
+"fabric/workspace/**/notebook-content.py" = ["F821", "E402"]

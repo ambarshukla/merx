@@ -1,0 +1,355 @@
+{
+  "properties": {
+    "description": "Fetch every whole-file source into Files/raw (one loop per host, the file lists generated from the contracts), then parse new raw files into bronze and rebuild silver.staged. Bronze runs once every loop has finished, even if one failed, so one unreachable host does not hold back the others; the run still reports the failure.",
+    "activities": [
+      {
+        "name": "fetch_eia",
+        "type": "ForEach",
+        "dependsOn": [],
+        "typeProperties": {
+          "items": {
+            "value": "@json(pipeline().parameters.eia_files)",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "copy_www_eia_gov",
+              "type": "Copy",
+              "dependsOn": [],
+              "policy": {
+                "timeout": "0.00:10:00",
+                "retry": 2,
+                "retryIntervalInSeconds": 60,
+                "secureOutput": false,
+                "secureInput": false
+              },
+              "typeProperties": {
+                "source": {
+                  "type": "BinarySource",
+                  "storeSettings": {
+                    "type": "HttpReadSettings",
+                    "requestMethod": "GET",
+                    "additionalHeaders": "User-Agent: merx/0.1 (+https://github.com/ambarshukla/merx)"
+                  },
+                  "formatSettings": {
+                    "type": "BinaryReadSettings"
+                  },
+                  "datasetSettings": {
+                    "annotations": [],
+                    "type": "Binary",
+                    "typeProperties": {
+                      "location": {
+                        "type": "HttpServerLocation",
+                        "relativeUrl": {
+                          "value": "@replace(item().relative_url, '{year}', formatDateTime(pipeline().TriggerTime, 'yyyy'))",
+                          "type": "Expression"
+                        }
+                      }
+                    },
+                    "externalReferences": {
+                      "connection": "{{Connection:merx-http-www.eia.gov}}"
+                    }
+                  }
+                },
+                "sink": {
+                  "type": "BinarySink",
+                  "storeSettings": {
+                    "type": "LakehouseWriteSettings"
+                  },
+                  "datasetSettings": {
+                    "annotations": [],
+                    "linkedService": {
+                      "name": "lh_merx",
+                      "properties": {
+                        "annotations": [],
+                        "type": "Lakehouse",
+                        "typeProperties": {
+                          "workspaceId": "{{workspace.id}}",
+                          "artifactId": "{{Lakehouse:lh_merx}}",
+                          "rootFolder": "Files"
+                        }
+                      }
+                    },
+                    "type": "Binary",
+                    "typeProperties": {
+                      "location": {
+                        "type": "LakehouseLocation",
+                        "folderPath": {
+                          "value": "@replace(item().folder, '{year}', formatDateTime(pipeline().TriggerTime, 'yyyy'))",
+                          "type": "Expression"
+                        },
+                        "fileName": {
+                          "value": "@concat(formatDateTime(utcNow(), 'yyyyMMddTHHmmssffffff'), 'Z__fabric', item().suffix)",
+                          "type": "Expression"
+                        }
+                      }
+                    }
+                  }
+                },
+                "enableStaging": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "fetch_cftc",
+        "type": "ForEach",
+        "dependsOn": [],
+        "typeProperties": {
+          "items": {
+            "value": "@json(pipeline().parameters.cftc_files)",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "copy_www_cftc_gov",
+              "type": "Copy",
+              "dependsOn": [],
+              "policy": {
+                "timeout": "0.00:10:00",
+                "retry": 2,
+                "retryIntervalInSeconds": 60,
+                "secureOutput": false,
+                "secureInput": false
+              },
+              "typeProperties": {
+                "source": {
+                  "type": "BinarySource",
+                  "storeSettings": {
+                    "type": "HttpReadSettings",
+                    "requestMethod": "GET",
+                    "additionalHeaders": "User-Agent: merx/0.1 (+https://github.com/ambarshukla/merx)"
+                  },
+                  "formatSettings": {
+                    "type": "BinaryReadSettings"
+                  },
+                  "datasetSettings": {
+                    "annotations": [],
+                    "type": "Binary",
+                    "typeProperties": {
+                      "location": {
+                        "type": "HttpServerLocation",
+                        "relativeUrl": {
+                          "value": "@replace(item().relative_url, '{year}', formatDateTime(pipeline().TriggerTime, 'yyyy'))",
+                          "type": "Expression"
+                        }
+                      }
+                    },
+                    "externalReferences": {
+                      "connection": "{{Connection:merx-http-www.cftc.gov}}"
+                    }
+                  }
+                },
+                "sink": {
+                  "type": "BinarySink",
+                  "storeSettings": {
+                    "type": "LakehouseWriteSettings"
+                  },
+                  "datasetSettings": {
+                    "annotations": [],
+                    "linkedService": {
+                      "name": "lh_merx",
+                      "properties": {
+                        "annotations": [],
+                        "type": "Lakehouse",
+                        "typeProperties": {
+                          "workspaceId": "{{workspace.id}}",
+                          "artifactId": "{{Lakehouse:lh_merx}}",
+                          "rootFolder": "Files"
+                        }
+                      }
+                    },
+                    "type": "Binary",
+                    "typeProperties": {
+                      "location": {
+                        "type": "LakehouseLocation",
+                        "folderPath": {
+                          "value": "@replace(item().folder, '{year}', formatDateTime(pipeline().TriggerTime, 'yyyy'))",
+                          "type": "Expression"
+                        },
+                        "fileName": {
+                          "value": "@concat(formatDateTime(utcNow(), 'yyyyMMddTHHmmssffffff'), 'Z__fabric', item().suffix)",
+                          "type": "Expression"
+                        }
+                      }
+                    }
+                  }
+                },
+                "enableStaging": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "fetch_worldbank",
+        "type": "ForEach",
+        "dependsOn": [],
+        "typeProperties": {
+          "items": {
+            "value": "@json(pipeline().parameters.worldbank_files)",
+            "type": "Expression"
+          },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "copy_thedocs_worldbank_org",
+              "type": "Copy",
+              "dependsOn": [],
+              "policy": {
+                "timeout": "0.00:10:00",
+                "retry": 2,
+                "retryIntervalInSeconds": 60,
+                "secureOutput": false,
+                "secureInput": false
+              },
+              "typeProperties": {
+                "source": {
+                  "type": "BinarySource",
+                  "storeSettings": {
+                    "type": "HttpReadSettings",
+                    "requestMethod": "GET",
+                    "additionalHeaders": "User-Agent: merx/0.1 (+https://github.com/ambarshukla/merx)"
+                  },
+                  "formatSettings": {
+                    "type": "BinaryReadSettings"
+                  },
+                  "datasetSettings": {
+                    "annotations": [],
+                    "type": "Binary",
+                    "typeProperties": {
+                      "location": {
+                        "type": "HttpServerLocation",
+                        "relativeUrl": {
+                          "value": "@replace(item().relative_url, '{year}', formatDateTime(pipeline().TriggerTime, 'yyyy'))",
+                          "type": "Expression"
+                        }
+                      }
+                    },
+                    "externalReferences": {
+                      "connection": "{{Connection:merx-http-thedocs.worldbank.org}}"
+                    }
+                  }
+                },
+                "sink": {
+                  "type": "BinarySink",
+                  "storeSettings": {
+                    "type": "LakehouseWriteSettings"
+                  },
+                  "datasetSettings": {
+                    "annotations": [],
+                    "linkedService": {
+                      "name": "lh_merx",
+                      "properties": {
+                        "annotations": [],
+                        "type": "Lakehouse",
+                        "typeProperties": {
+                          "workspaceId": "{{workspace.id}}",
+                          "artifactId": "{{Lakehouse:lh_merx}}",
+                          "rootFolder": "Files"
+                        }
+                      }
+                    },
+                    "type": "Binary",
+                    "typeProperties": {
+                      "location": {
+                        "type": "LakehouseLocation",
+                        "folderPath": {
+                          "value": "@replace(item().folder, '{year}', formatDateTime(pipeline().TriggerTime, 'yyyy'))",
+                          "type": "Expression"
+                        },
+                        "fileName": {
+                          "value": "@concat(formatDateTime(utcNow(), 'yyyyMMddTHHmmssffffff'), 'Z__fabric', item().suffix)",
+                          "type": "Expression"
+                        }
+                      }
+                    }
+                  }
+                },
+                "enableStaging": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "nb_bronze",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "fetch_eia",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          },
+          {
+            "activity": "fetch_cftc",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          },
+          {
+            "activity": "fetch_worldbank",
+            "dependencyConditions": [
+              "Completed"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 60,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "{{Notebook:nb_bronze}}",
+          "workspaceId": "{{workspace.id}}"
+        }
+      },
+      {
+        "name": "nb_staged",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_bronze",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 60,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "{{Notebook:nb_staged}}",
+          "workspaceId": "{{workspace.id}}"
+        }
+      }
+    ],
+    "parameters": {
+      "eia_files": {
+        "type": "string",
+        "defaultValue": "{{Sources:www.eia.gov}}"
+      },
+      "cftc_files": {
+        "type": "string",
+        "defaultValue": "{{Sources:www.cftc.gov}}"
+      },
+      "worldbank_files": {
+        "type": "string",
+        "defaultValue": "{{Sources:thedocs.worldbank.org}}"
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 """Point-in-time history: replaying raw files, "as known at" queries, archive imports."""
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import dagster as dg
@@ -145,7 +145,10 @@ def test_archive_import_backfills_history_and_never_feeds_staging(tmp_path):
     )
     files[wayback.index_url(url)] = str(index)
     today = tmp_path / "today.xls"
-    today.write_bytes(eia_workbook(KEY, [(date(2017, 6, 30), 2878.0), (date(2026, 10, 9), 3500.0)]))
+    # The newest value is recent relative to the run, so the freshness check passes on
+    # any day the suite runs (a fixed date here went stale and failed the gate).
+    recent = date.today() - timedelta(days=3)
+    today.write_bytes(eia_workbook(KEY, [(date(2017, 6, 30), 2878.0), (recent, 3500.0)]))
     files[url] = str(today)
 
     assets = build_assets(STORAGE, load_reference())

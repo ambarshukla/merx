@@ -1028,3 +1028,42 @@ lose that without noticing.
 
 Checked in the rendered DOM: four groups, 6 + 1 + 7 + 2 = 16 rows, identical columns
 across all four, no stray empty table left behind. 238 tests.
+
+## The engine's first steps also run on Microsoft Fabric (2026-12-18)
+
+A second runtime for the raw zone, bronze and staging, under `fabric/`: a lakehouse in
+OneLake, two Spark notebooks and a Data Factory pipeline, deployed and run over the
+Fabric REST API by a small CLI (`merx-fabric`). The main system is untouched apart from
+two small changes the port needed.
+
+**What runs where.** `upload-raw` copied the main system's raw zone up as it is: 1,021
+files, its manifest, and every staged table as one Parquet file. `nb_bronze` parses each
+raw file once with merx's own readers on the Spark executors (D-034) into
+`bronze.raw_files` and `bronze.observations`, every version of every number with its
+knowledge time. `nb_staged` rebuilds `silver.staged`, the newest direct download per
+dataset and partition. `pl_merx_ingest` fetches the 31 whole-file sources over HTTP,
+one loop per host with the list generated from the contracts (D-035), then runs both.
+
+**Verified, predictions first.**
+
+* Bronze would skip one file and parse 1,020: it skipped the one file the manifest never
+  recorded, as predicted, and **six files failed to parse**, which was not predicted
+  (D-036, below).
+* `silver.staged` would match the main system's staged tables exactly: **36 of 36
+  datasets, 268,683 rows, row for row**, nulls included (`exceptAll` both ways).
+* The pipeline: 31 of 31 copies, then bronze parsed the 31 new files with no failures.
+  Afterwards 26 datasets still matched and the 10 CFTC datasets were newer, each with
+  28 new rows (two weekly reports of 14 measures) and none removed. The prediction that
+  EIA's daily prices would also be newer was wrong: their spreadsheets had not changed
+  since the main system's fetch that morning.
+
+**What the port found.** Six EIA API files fail merx's own reader because EIA added rows
+between the pages of one fetch. On the main system the same files stop the
+point-in-time replay, so the history of all three EIA API datasets has not advanced
+since November, while staging and the website, which read only the newest file, look
+healthy. Bronze now quarantines such a file instead of failing every run.
+
+**Also found:** the parsing path needed Python 3.13 compatibility (three annotations
+named their own class, which only 3.14 allows), and `knowledge_time_for` moved to a
+module with no DuckDB import. A test in `tests/test_pit.py` had a fixed date that had
+aged past its freshness limit; it is now relative to the day the suite runs.
