@@ -1058,3 +1058,37 @@ fetched 24 hours after the main system's holds the same half-hours, with **47 ou
 values filled in and 28 outturn values revised by one gram** (forecasts unchanged): the
 publisher revises its recent actuals for at least a day, which is why the contract
 refreshes the month every morning rather than appending.
+
+## D-039: Point-in-time history on Fabric is the same replay, written as set operations (2026-12-19)
+
+**Context.** The main system builds each dataset's history by replaying its raw files one
+at a time in Python (`pit.replay`, D-010): a loop that keeps the current version of every
+key and closes it when a later file revises or drops it. Bronze on Fabric already holds
+every number of every file with its knowledge time, so the history can be derived from
+it, but a per-file loop does not suit Spark.
+
+**Options.** (a) Run `pit.replay` itself on the driver: exact by construction, but one
+machine reading every file again, which is what bronze exists to avoid. (b) Express the
+replay as window functions over `bronze.observations`. (c) Keep history only on the main
+system.
+
+**Decision: (b), checked against (a).** `nb_pit` numbers each dataset's readable files in
+fetch order per partition, then for each key compares every observation with the key's
+previous one: a version starts where there is none, where the key skipped a file
+(withdrawn, then back), or where the value differs, compared null-safely. A version ends
+at the next file, `revised` if that file has the key, `withdrawn` if not. The main
+system's rules carry over unchanged: knowledge times from bronze (D-029), the replay
+stops if they are out of fetch order, quarantined files are left out (D-036, D-037).
+The result replaces `silver.pit` on every run, as the main system rebuilds its `pit`
+tables.
+
+**The parity answer is computed, not copied.** The main system's own `pit` tables lag its
+raw zone for the three EIA API datasets (D-037 is not deployed yet), so `upload-raw` now
+also replays every dataset from the same raw files with `pit.replay` and uploads the
+result. `nb_pit` builds a second history from those files only (no `__fabric` files) and
+compares the two with `exceptAll` both ways.
+
+**Verified live, prediction first.** Predicted 36 of 36 datasets and 287,508 versions,
+row for row. Result: as predicted, on the first run. The notebook takes about six minutes
+on the smallest capacity, most of it building the history twice; making it incremental
+is left until it matters.

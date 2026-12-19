@@ -1,9 +1,9 @@
 """The ingest pipeline's definition, generated rather than hand-written.
 
-Three hosts, three loops that differ only in their connection and their list of
-files, a notebook that fetches the date-range APIs (D-038), then the two notebooks
-that parse and stage. Writing that out by hand would be three copies of one
-Copy activity drifting apart, so the JSON is built here and written to
+Three hosts, three loops that differ only in their connection and their list of files, a
+notebook that fetches the date-range APIs (D-038), then bronze, and after it staging and
+the point-in-time history side by side (D-039). Writing that out by hand would be three
+copies of one Copy activity drifting apart, so the JSON is built here and written to
 `fabric/workspace/pl_merx_ingest.DataPipeline/pipeline-content.json`, where a test keeps
 the file and this function in step. Ids are still `{{...}}` references, resolved per
 workspace at deploy time (D-035).
@@ -145,9 +145,9 @@ def definition() -> dict:
                 "Fetch every whole-file source into Files/raw (one loop per host, the "
                 "file lists generated from the contracts) and the date-range APIs "
                 "(nb_fetch_api), then parse new raw files into bronze and rebuild "
-                "silver.staged. Bronze runs once every fetch has finished, even if one "
-                "failed, so one unreachable host does not hold back the others; the run "
-                "still reports the failure."
+                "silver.staged and silver.pit. Bronze runs once every fetch has "
+                "finished, even if one failed, so one unreachable host does not hold "
+                "back the others; the run still reports the failure."
             ),
             "activities": [
                 *loops,
@@ -157,6 +157,7 @@ def definition() -> dict:
                     "nb_bronze", [loop["name"] for loop in loops] + [FETCH_NOTEBOOK], "Completed"
                 ),
                 _notebook("nb_staged", ["nb_bronze"], "Succeeded"),
+                _notebook("nb_pit", ["nb_bronze"], "Succeeded"),
             ],
             "parameters": {
                 f"{name}_files": {"type": "string", "defaultValue": f"{{{{Sources:{host}}}}}"}

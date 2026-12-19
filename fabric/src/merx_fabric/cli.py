@@ -131,7 +131,12 @@ def cmd_upload_raw(args: argparse.Namespace) -> int:
         out = Path(tmp) / "expected_staged.parquet"
         rows = bundle.expected_staged(database, out)
         lake.upload(out, bundle.EXPECTED_STAGED_PATH)
-    print(f"expected staged rows: {rows:,}")
+        print(f"expected staged rows: {rows:,}")
+        out = Path(tmp) / "expected_pit.parquet"
+        print("replaying every dataset's history with merx's own replay ...", flush=True)
+        rows, unreadable = bundle.expected_pit(data_dir, load_contracts(load_reference()), out)
+        lake.upload(out, bundle.EXPECTED_PIT_PATH)
+        print(f"expected history versions: {rows:,} ({unreadable} unreadable files left out)")
 
     todo = plan_upload(data_dir / "raw", "Files/raw", lake.list_files("Files/raw"))
     total = sum(local.stat().st_size for local, _ in todo)
@@ -187,7 +192,20 @@ def cmd_parity(args: argparse.Namespace) -> int:
     client = FabricClient()
     _require_active(client)
     lake = _lake(client, _workspace(client))
-    result = json.loads(lake.read("Files/meta/parity.json"))
+    failed = 0
+    for title, path in (
+        ("silver.staged", "Files/meta/parity.json"),
+        ("silver.pit", "Files/meta/pit_parity.json"),
+    ):
+        if path not in lake.list_files(path.rsplit("/", 1)[0]):
+            print(f"{title}: no parity result yet ({path})")
+            continue
+        print(f"{title}:")
+        failed += _print_parity(json.loads(lake.read(path)))
+    return 1 if failed else 0
+
+
+def _print_parity(result: list[dict]) -> int:
     for row in result:
         print(
             f"  {row['dataset_id']:36} {row['status']:8} fabric={row['fabric_rows']:>9,} "
@@ -199,7 +217,7 @@ def cmd_parity(args: argparse.Namespace) -> int:
         f"{tally['match']}/{len(result)} datasets match; {tally['newer']} newer; "
         f"{tally['mismatch']} mismatched"
     )
-    return 1 if tally["mismatch"] else 0
+    return tally["mismatch"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -228,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="run a notebook or the pipeline and wait")
     run.add_argument("item")
     run.set_defaults(func=cmd_run)
-    commands.add_parser("parity", help="silver.staged against the main system").set_defaults(
+    commands.add_parser("parity", help="silver tables against the main system").set_defaults(
         func=cmd_parity
     )
     args = parser.parse_args(argv)
