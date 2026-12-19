@@ -1020,3 +1020,41 @@ a reader rejects. The same rule as bronze on Fabric (D-036).
 **Checked on a copy of the live raw zone, predictions first.** Six unreadable files
 across the three datasets, as D-036 counted: WTI 1, Brent 3, Henry Hub 2. History now
 runs to the newest fetch (17 December) for all three.
+
+## D-038: Fabric fetches the date-range APIs with merx's own fetch code, in a notebook (2026-12-19)
+
+**Context.** Two sources cap the date range one call may ask for: Elexon at a week, the
+carbon intensity API at about a month. merx keeps one raw file per calendar month, so
+the main system walks the month in chunks and merges them into one document
+(`merx.sources.rangefetch`). A Data Factory Copy activity fetches one URL into one
+file, so it cannot assemble that document (D-035).
+
+**Options.** (a) A pipeline loop of Copy activities, one per chunk, then a notebook to
+merge the pieces: the chunking rule would exist twice, once in pipeline expressions and
+once in Python, and drift. (b) A notebook that calls merx's own fetch functions, the
+same way bronze calls its readers (D-034). (c) Leave them to the copied raw history.
+
+**Decision: (b).** `nb_fetch_api` loads the same code zip as bronze, picks every
+contract whose format is fetched in chunks, fetches the partition a daily refresh
+fetches, and lands it as `<fetched_at>Z__fabric.bin`, a name bronze already reads as a
+direct download. It parses nothing; bronze parses and quarantines as for any file. A
+failed source does not stop the others: the notebook fails at the end and names each
+failure, and bronze still runs (it depends on "Completed").
+
+To make that possible without the orchestrator, the partition rules moved out of the
+Dagster factory into `merx.sources.partitions` (the URL and padded window of a
+partition, which month a daily refresh fetches, and the chunked fetch table). The
+factory and the refresh both use it, so "the current partition" has one definition.
+
+**Not yet: the EIA API.** It needs a key, and a key belongs in a key vault the notebook
+reads at run time, not in the notebook or the code zip. `merx_fabric.sources.fetched_by`
+names the route for every format (`copy`, `notebook`, `not yet` with its reason), and a
+test fails when a new format has none.
+
+**Verified live, predictions first.** Predicted: two files land, bronze parses both,
+parity reads 24 match / 12 newer / 0 mismatch. Result: as predicted. Elexon is newer by
+96 rows (one more settlement day: 48 half-hours, price and volume). The carbon file
+fetched 24 hours after the main system's holds the same half-hours, with **47 outturn
+values filled in and 28 outturn values revised by one gram** (forecasts unchanged): the
+publisher revises its recent actuals for at least a day, which is why the contract
+refreshes the month every morning rather than appending.

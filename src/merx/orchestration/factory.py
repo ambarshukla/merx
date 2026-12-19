@@ -27,7 +27,8 @@ from merx.engine.publish import publish, published_table
 from merx.engine.stage import stage, staged_table
 from merx.orchestration.resources import DataStore, HttpFetcher
 from merx.reference import Reference
-from merx.sources import carbon, eia_api, elexon, wayback
+from merx.sources import eia_api, wayback
+from merx.sources.partitions import CHUNKED_FETCH, fetch_range, partition_url
 from merx.store import connect
 from merx.store.raw import RawZone
 
@@ -92,23 +93,6 @@ def _months(start: str, until: date) -> list[str]:
     return out
 
 
-def partition_url(contract: Contract, partition: str | None) -> str:
-    """The URL for one partition: a year in the path, or a padded date range."""
-    url = contract.source.url
-    p = contract.source.partitions
-    if partition is None or p is None:
-        return url
-    if isinstance(p, MonthlyPartitions):
-        year, month = (int(part) for part in partition.split("-"))
-        first = date(year, month, 1)
-        next_first = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
-        pad = timedelta(days=p.pad_days)
-        return url.replace("{from}", f"{first - pad}T00:00Z").replace(
-            "{to}", f"{next_first + pad}T00:00Z"
-        )
-    return url.replace("{year}", partition)
-
-
 def _fetch_api(contract: Contract, fetcher: HttpFetcher) -> bytes:
     env = contract.source.api_key_env
     key = os.environ.get(env or "")
@@ -120,36 +104,6 @@ def _fetch_api(contract: Contract, fetcher: HttpFetcher) -> bytes:
         contract.source.series_key,
         contract.frequency,
         key,
-    )
-
-
-def partition_window(contract: Contract, partition: str) -> tuple[datetime, datetime]:
-    """The padded instants a monthly partition covers."""
-    p = contract.source.partitions
-    assert isinstance(p, MonthlyPartitions)
-    year, month = (int(part) for part in partition.split("-"))
-    first = datetime(year, month, 1, tzinfo=UTC)
-    next_first = (
-        datetime(year + 1, 1, 1, tzinfo=UTC)
-        if month == 12
-        else datetime(year, month + 1, 1, tzinfo=UTC)
-    )
-    pad = timedelta(days=p.pad_days)
-    return first - pad, next_first + pad
-
-
-# Sources that answer a date range, but a narrower one than a padded month, so the
-# partition is fetched in chunks and kept as one raw file.
-_CHUNKED_FETCH = {
-    "elexon_mid": elexon.fetch_range,
-    "carbon_intensity": carbon.fetch_range,
-}
-
-
-def _fetch_range(contract: Contract, fetcher: HttpFetcher, partition: str) -> bytes:
-    start, end = partition_window(contract, partition)
-    return _CHUNKED_FETCH[contract.source.format](
-        lambda u: fetcher.fetch(u).content, contract.source.url, start, end
     )
 
 
@@ -178,9 +132,10 @@ def build_assets(contract: Contract, reference: Reference) -> list[dg.AssetsDefi
         url = partition_url(contract, partition)
         if contract.source.format == "eia_api_v2":
             content, status, headers = _fetch_api(contract, fetcher), 200, {}
-        elif contract.source.format in _CHUNKED_FETCH:
+        elif contract.source.format in CHUNKED_FETCH:
             assert partition is not None
-            content, status, headers = _fetch_range(contract, fetcher, partition), 200, {}
+            content = fetch_range(contract, lambda u: fetcher.fetch(u).content, partition)
+            status, headers = 200, {}
         else:
             result = fetcher.fetch(url)
             content, status, headers = result.content, result.status, result.headers

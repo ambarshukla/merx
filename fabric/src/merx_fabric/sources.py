@@ -5,8 +5,9 @@ file. That fits every source published as a whole file at a stable address: EIA'
 spreadsheets, the CFTC's yearly archives, the World Bank's Pink Sheet. It does not fit
 the sources merx assembles from several calls (Elexon and the carbon intensity API cap
 the window they serve, so a month is walked in chunks and merged), nor the EIA API,
-which needs a key in the query string. Those keep arriving through the raw history
-copied from the main system until a notebook fetcher takes them over.
+which needs a key in the query string. The chunked sources are fetched by the
+notebook `nb_fetch_api` with merx's own fetch code (D-038); the EIA API still arrives
+only through the raw history copied from the main system, until its key has a vault.
 
 Each entry names where the bytes go: `raw/<provider>/<dataset>/[<partition>/]`, the
 raw zone's own layout, so a path means the same thing in the lakehouse as on disk. A
@@ -23,9 +24,26 @@ from urllib.parse import urlsplit
 
 from merx.contracts import Contract
 from merx.contracts.model import YearlyPartitions
+from merx.sources.partitions import CHUNKED_FETCH
 
 #: Formats whose raw file is exactly the bytes at one URL.
 WHOLE_FILE_FORMATS = frozenset({"eia_hist_xls", "cftc_disaggregated", "worldbank_pink_sheet"})
+#: Formats the notebook fetcher assembles from several calls.
+NOTEBOOK_FORMATS = frozenset(CHUNKED_FETCH)
+#: Formats not fetched on Fabric yet, with the reason.
+NOT_FETCHED = {"eia_api_v2": "needs an API key, which belongs in a key vault"}
+
+
+def fetched_by(contract: Contract) -> str:
+    """How Fabric gets a contract's raw files: `copy`, `notebook`, or `not yet`."""
+    fmt = contract.source.format
+    if fmt in WHOLE_FILE_FORMATS:
+        return "copy"
+    if fmt in NOTEBOOK_FORMATS:
+        return "notebook"
+    if fmt in NOT_FETCHED:
+        return "not yet"
+    raise ValueError(f"{contract.id}: format {fmt} has no route into Fabric")
 
 
 def connection_name(host: str) -> str:

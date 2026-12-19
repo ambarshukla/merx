@@ -23,6 +23,7 @@ uses them.
 | **Brent** | The main international crude oil price benchmark, originally for oil from the North Sea. |
 | **Carried-forward value** | A value repeated from the previous date to fill a day with no real observation, such as a market holiday. |
 | **CFTC (Commodity Futures Trading Commission)** | The US regulator of futures markets. Publishes weekly reports of who holds futures positions. |
+| **Chunked fetch** | Fetching a date range in several smaller calls, because the source caps how wide a range one call may ask for, then merging the answers into one raw file. |
 | **Copy activity** | The Data Factory step that reads from a source (here a URL) and writes to a destination (here a lakehouse folder) without changing the bytes. |
 | **COT (Commitments of Traders)** | The CFTC's weekly report of futures positions by type of trader, as of Tuesday and published the following Friday. |
 | **Carbon intensity** | How much carbon dioxide came with each unit of electricity, in grams of CO2 per kilowatt hour. It rises and falls through the day with the generation mix. |
@@ -70,6 +71,7 @@ uses them.
 | **OneLake** | Fabric's single data lake. It speaks the Azure Data Lake Storage Gen2 (ADLS Gen2) protocol, so files are written with the same three calls: create, append, flush. |
 | **Open interest** | The number of futures contracts open at a point in time. Each has a long and a short side. |
 | **Ops console** | The operations view (`/ops`): dataset status, checks, exceptions, missing values, reconciliation and detector scores. |
+| **Outturn** | What actually happened, as opposed to what was forecast; for carbon intensity, the measured value for a half hour, published after it and revised for about a day. |
 | **Parity check** | Comparing two systems' outputs row for row. Here `silver.staged` against the main system's staged tables. |
 | **Partition** | One slice of a dataset that is fetched and tracked on its own, such as one year of a source published as yearly files. |
 | **Permian** | The oil and gas basin across West Texas and south-east New Mexico, and the largest single source of US crude. It is a basin, not a state: EIA publishes production by state, so Texas is used here as a stated proxy (D-030). |

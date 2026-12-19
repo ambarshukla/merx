@@ -1080,3 +1080,16 @@ metadata and the run log, instead of failing every night.
 to the newest fetch. Result: WTI 48 files, 1 unreadable; Brent 47 and 3; Henry Hub 47
 and 2; all three histories now run to 17 December. In every torn file the totals differ
 by 5 or 6 rows, one week of prices added during the read. 261 tests.
+
+## Fabric fetches Elexon and the carbon intensity API itself (2026-12-19)
+
+`nb_fetch_api`, a third notebook, runs merx's own chunked fetch code on Fabric and lands
+one file per source for the current month; `pl_merx_ingest` runs it beside the three Copy
+loops, and bronze waits for all four (D-038). The partition rules moved from the Dagster
+factory into `merx.sources.partitions` so the notebook can import them without Dagster.
+33 of 36 datasets are now fetched on Fabric; the three EIA API datasets wait for a key
+vault.
+
+**Verified live.** Predicted 2 files, 0 parse failures and parity 24 match / 12 newer /
+0 mismatch; all three held. The carbon intensity file differed from the main system's
+copy of a day earlier in 75 values, all outturns: 47 filled in, 28 revised by 1 gCO2/kWh.
