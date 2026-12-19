@@ -987,3 +987,36 @@ the same six files stop it: on the main system the history of all three EIA API
 datasets stopped advancing in November (newest knowledge 13, 19 and 26 November),
 while staging, which reads only the newest file, carried on. Quarantine is the fix
 proposed there too.
+
+## D-037: A torn API read is fetched again, and history skips a file it cannot read (2026-12-19)
+
+**Context.** D-036 found six EIA API raw files whose pages disagree on the total row
+count: EIA added a week of prices (5 or 6 rows) while the fetcher was reading the series
+page by page. The reader rejects such a file, correctly. Staging reads only the newest
+file, so it recovered the next day. The point-in-time replay reads every file, so one
+torn file stopped it for good. The first torn files were fetched on 14, 26 and 27
+November (Brent, Henry Hub, WTI); from then on those histories stopped advancing, while
+every page of the website looked fine.
+
+**Decision, in two parts.**
+
+1. *At the source.* `eia_api.fetch_all` checks that every page reports the same total.
+   If not, it reads the whole series again from the first page, up to three times, and
+   then fails loudly. A torn file is never landed again.
+2. *In the history.* `pit.replay` leaves out a file its reader rejects
+   (`SourceFormatError` or `PinkSheetError`) and reports it: `unreadable_files` and the
+   reasons in the asset's metadata, plus a warning in the run log. Any other exception,
+   which would be a bug in merx, still stops the rebuild.
+
+**Why skipping is safe.** A torn file is a partial copy of a version that the next good
+file holds in full, so leaving it out loses no version that was really published; it
+only moves the knowledge time of the values it would have added to the next good fetch,
+a day later. Keeping it would mean inventing a version that never existed.
+
+**Why both.** The fetcher fix stops new torn files; the replay fix copes with the six
+already landed (raw files are never edited or deleted, D-002) and with any future file
+a reader rejects. The same rule as bronze on Fabric (D-036).
+
+**Checked on a copy of the live raw zone, predictions first.** Six unreadable files
+across the three datasets, as D-036 counted: WTI 1, Brent 3, Henry Hub 2. History now
+runs to the newest fetch (17 December) for all three.

@@ -364,12 +364,14 @@ def build_history_assets(contract: Contract) -> list[dg.AssetsDefinition]:
         kinds={"duckdb"},
         metadata={"table": pit.pit_table(contract)},
     )
-    def pit_asset(store: DataStore) -> dg.MaterializeResult:
+    def pit_asset(context: dg.AssetExecutionContext, store: DataStore) -> dg.MaterializeResult:
         con = connect(store.path)
         try:
             summary = pit.build(con, contract, RawZone(store.path))
         finally:
             con.close()
+        for line in summary["unreadable"]:
+            context.log.warning(f"left out of the history, unreadable: {line}")
         summary["first_known_utc"] = summary["first_known_utc"].isoformat()
         return dg.MaterializeResult(metadata=summary)
 

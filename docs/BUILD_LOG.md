@@ -1067,3 +1067,16 @@ healthy. Bronze now quarantines such a file instead of failing every run.
 named their own class, which only 3.14 allows), and `knowledge_time_for` moved to a
 module with no DuckDB import. A test in `tests/test_pit.py` had a fixed date that had
 aged past its freshness limit; it is now relative to the day the suite runs.
+
+## The history rebuild skips a torn file instead of stopping (2026-12-19)
+
+The Fabric port found that one torn EIA API file had frozen the point-in-time history of
+the three API datasets since November (D-036). Two fixes (D-037): the API fetcher reads
+the series again when its pages disagree on the total, so a torn file is never landed;
+and `pit.replay` leaves out a file its reader rejects and names it in the asset's
+metadata and the run log, instead of failing every night.
+
+**Verified on a copy of the live raw zone.** Predicted 6 unreadable files and history up
+to the newest fetch. Result: WTI 48 files, 1 unreadable; Brent 47 and 3; Henry Hub 47
+and 2; all three histories now run to 17 December. In every torn file the totals differ
+by 5 or 6 rows, one week of prices added during the read. 261 tests.

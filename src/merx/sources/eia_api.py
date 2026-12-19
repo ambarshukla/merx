@@ -20,6 +20,9 @@ from urllib.parse import urlencode
 from merx.sources import SourceFormatError
 
 PAGE_LENGTH = 5000
+# A fetch whose pages report different totals is torn: the publisher added rows while it
+# was being read page by page. It is fetched again from the first page, this many times.
+FETCH_ATTEMPTS = 3
 
 
 def page_url(base_url: str, series: str, frequency: str, offset: int, api_key: str) -> str:
@@ -39,7 +42,24 @@ def page_url(base_url: str, series: str, frequency: str, offset: int, api_key: s
 def fetch_all(
     fetch: Callable[[str], bytes], base_url: str, series: str, frequency: str, api_key: str
 ) -> bytes:
-    """Fetch every page and return them as one JSON document, with the echoed key removed."""
+    """Fetch every page and return them as one JSON document, with the echoed key removed.
+
+    If the pages disagree on the total row count, the series changed during the read,
+    and ``parse`` would reject the file; the whole read is repeated instead (D-037)."""
+    totals: list[int] = []
+    for _ in range(FETCH_ATTEMPTS):
+        pages = _read_pages(fetch, base_url, series, frequency, api_key)
+        totals = sorted({int(page["response"]["total"]) for page in pages})
+        if len(totals) == 1:
+            return json.dumps({"pages": pages}, separators=(",", ":")).encode()
+    raise SourceFormatError(
+        f"pages disagreed on the total in {FETCH_ATTEMPTS} reads in a row; last: {totals}"
+    )
+
+
+def _read_pages(
+    fetch: Callable[[str], bytes], base_url: str, series: str, frequency: str, api_key: str
+) -> list[dict]:
     pages: list[dict] = []
     collected, total = 0, None
     while total is None or collected < total:
@@ -55,7 +75,7 @@ def fetch_all(
             raise SourceFormatError(f"API stopped at {collected} of {total} rows")
         pages.append(body)
         collected += rows
-    return json.dumps({"pages": pages}, separators=(",", ":")).encode()
+    return pages
 
 
 def parse(content: bytes, series: str) -> list[tuple[date, float | None]]:
