@@ -1,7 +1,8 @@
 """The ingest pipeline's definition, generated rather than hand-written.
 
 Three hosts, three loops that differ only in their connection and their list of
-files, then the two notebooks. Writing that out by hand would be three copies of one
+files, a notebook that fetches the date-range APIs (D-038), then the two notebooks
+that parse and stage. Writing that out by hand would be three copies of one
 Copy activity drifting apart, so the JSON is built here and written to
 `fabric/workspace/pl_merx_ingest.DataPipeline/pipeline-content.json`, where a test keeps
 the file and this function in step. Ids are still `{{...}}` references, resolved per
@@ -22,6 +23,9 @@ USER_AGENT = "merx/0.1 (+https://github.com/ambarshukla/merx)"
 
 #: Loop name -> host. The order is the order activities appear in the file.
 HOSTS = {"eia": "www.eia.gov", "cftc": "www.cftc.gov", "worldbank": "thedocs.worldbank.org"}
+
+#: The notebook that fetches the sources a Copy activity cannot.
+FETCH_NOTEBOOK = "nb_fetch_api"
 
 _POLICY = {
     "timeout": "0.00:10:00",
@@ -139,15 +143,19 @@ def definition() -> dict:
         "properties": {
             "description": (
                 "Fetch every whole-file source into Files/raw (one loop per host, the "
-                "file lists generated from the contracts), then parse new raw files "
-                "into bronze and rebuild silver.staged. Bronze runs once every loop "
-                "has finished, even if one failed, so one unreachable host does not "
-                "hold back the others; the run still reports the failure."
+                "file lists generated from the contracts) and the date-range APIs "
+                "(nb_fetch_api), then parse new raw files into bronze and rebuild "
+                "silver.staged. Bronze runs once every fetch has finished, even if one "
+                "failed, so one unreachable host does not hold back the others; the run "
+                "still reports the failure."
             ),
             "activities": [
                 *loops,
+                _notebook(FETCH_NOTEBOOK, [], "Succeeded"),
                 # Completed, not Succeeded: parse whatever did land.
-                _notebook("nb_bronze", [loop["name"] for loop in loops], "Completed"),
+                _notebook(
+                    "nb_bronze", [loop["name"] for loop in loops] + [FETCH_NOTEBOOK], "Completed"
+                ),
                 _notebook("nb_staged", ["nb_bronze"], "Succeeded"),
             ],
             "parameters": {

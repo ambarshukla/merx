@@ -6,7 +6,7 @@ stays as it is; this is a second runtime for the engine's first steps, checked a
 the first one row for row.
 
 ```
-public sources ──(pl_merx_ingest: Copy activities)──▶ Files/raw/…  ◀── raw history (upload-raw)
+public sources ──(pl_merx_ingest: Copy activities + nb_fetch_api)──▶ Files/raw/…  ◀── raw history (upload-raw)
                                                           │
                                          nb_bronze (merx's own readers on Spark executors)
                                                           ▼
@@ -22,10 +22,11 @@ public sources ──(pl_merx_ingest: Copy activities)──▶ Files/raw/…  �
 | `lh_merx` | A lakehouse with schemas. `Files/raw` mirrors the raw zone's layout; `Files/code` holds merx's code zip, contracts and reference files; `Files/meta` holds the main system's manifest and staged export. |
 | `nb_bronze` | Parses each raw file once with `merx.engine.formats` and appends to `bronze.raw_files` and `bronze.observations`. Incremental and rerunnable. |
 | `nb_staged` | Rebuilds `silver.staged` (the newest direct download per dataset and partition) and, when the export is present, compares it with the main system. |
-| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, then runs both notebooks. The file lists are generated from the contracts at deploy time. |
+| `nb_fetch_api` | Fetches the sources that cap their date range (Elexon, carbon intensity) with merx's own chunked fetch code, one file per source for the current month. |
+| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, `nb_fetch_api` fetches the date-range APIs, then bronze and staged run. The file lists are generated from the contracts at deploy time. |
 
 What the pipeline fetches and what it does not is explained in
-[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 and D-035 in
+[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-038 in
 [`docs/DECISIONS.md`](../docs/DECISIONS.md).
 
 ## Running it

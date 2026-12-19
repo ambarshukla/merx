@@ -23,6 +23,7 @@ from merx.contracts import Contract
 from merx.contracts.model import MonthlyPartitions
 from merx.orchestration.factory import report_year, schedule_job_name
 from merx.orchestration.lab import BAKEOFF_KEY
+from merx.sources.partitions import monthly_partition_at
 
 
 def cron_days(field: str) -> set[int]:
@@ -54,7 +55,7 @@ def due_jobs(contracts: list[Contract], now: datetime) -> list[DueJob]:
             continue
         if c.source.partitions is not None:
             key = (
-                local.strftime("%Y-%m")
+                monthly_partition_at(c, now)
                 if isinstance(c.source.partitions, MonthlyPartitions)
                 else report_year(local)
             )

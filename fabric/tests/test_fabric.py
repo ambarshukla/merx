@@ -27,6 +27,7 @@ from merx_fabric.sources import (
     as_parameter_default,
     connection_name,
     copy_sources,
+    fetched_by,
 )
 
 from merx.config import REPO_ROOT
@@ -48,6 +49,20 @@ def test_every_whole_file_contract_is_fetched_once(contracts):
     expected = sorted(c.id for c in contracts if c.source.format in WHOLE_FILE_FORMATS)
     assert sorted(fetched) == expected
     assert len(fetched) == len(set(fetched))
+
+
+def test_every_contract_has_a_route_into_fabric(contracts):
+    """A new format must be given a route (or a stated reason it has none), not dropped."""
+    routes = {c.id: fetched_by(c) for c in contracts}
+    tally = {r: sum(v == r for v in routes.values()) for r in ("copy", "notebook", "not yet")}
+    assert tally == {"copy": 31, "notebook": 2, "not yet": 3}
+
+
+def test_the_fetch_notebook_lands_files_bronze_accepts():
+    source = _notebook("nb_fetch_api")
+    assert 'Z__fabric.bin"' in source
+    assert "raw/{contract.source.provider}/{contract.id}/{partition}/{name}" in source
+    assert "CHUNKED_FETCH" in source
 
 
 def test_every_fetched_host_has_a_pipeline_loop(contracts):
@@ -108,7 +123,9 @@ def test_each_loop_reads_its_own_parameter():
 def test_bronze_waits_for_every_loop_even_a_failed_one():
     activities = {a["name"]: a for a in pipeline.definition()["properties"]["activities"]}
     waits = activities["nb_bronze"]["dependsOn"]
-    assert {d["activity"] for d in waits} == {f"fetch_{n}" for n in pipeline.HOSTS}
+    assert {d["activity"] for d in waits} == {f"fetch_{n}" for n in pipeline.HOSTS} | {
+        pipeline.FETCH_NOTEBOOK
+    }
     assert all(d["dependencyConditions"] == ["Completed"] for d in waits)
     assert activities["nb_staged"]["dependsOn"][0]["activity"] == "nb_bronze"
 
@@ -137,6 +154,7 @@ def test_item_folders_match_their_platform_files():
         ("lh_merx", "Lakehouse"),
         ("nb_bronze", "Notebook"),
         ("nb_staged", "Notebook"),
+        ("nb_fetch_api", "Notebook"),
         ("pl_merx_ingest", "DataPipeline"),
     }
 
@@ -148,7 +166,7 @@ def _notebook(name: str) -> str:
     return (WORKSPACE_DIR / f"{name}.Notebook" / "notebook-content.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged"])
+@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged", "nb_fetch_api"])
 def test_notebooks_are_python_in_fabric_format(name):
     source = _notebook(name)
     assert source.startswith("# Fabric notebook source")
@@ -180,11 +198,13 @@ def test_code_zip_holds_the_package_and_is_reproducible():
 
 
 def test_what_spark_imports_needs_no_duckdb():
-    """The Spark runtime has no DuckDB: the readers and the knowledge-time rule must
-    import without it (D-034)."""
+    """The Spark runtime has no DuckDB or Dagster: the readers, the knowledge-time rule
+    and the fetch code must import without them (D-034, D-038)."""
     code = (
-        "import sys; sys.modules['duckdb'] = None; sys.modules['pyarrow'] = None\n"
+        "import sys\n"
+        "for m in ('duckdb', 'pyarrow', 'dagster'): sys.modules[m] = None\n"
         "import merx.engine.formats, merx.engine.knowledge, merx.contracts\n"
+        "import merx.sources.partitions, merx.sources.http\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True
