@@ -1,0 +1,277 @@
+"""The Fabric port's plumbing, tested without Fabric: nothing here touches the network."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import subprocess
+import sys
+import zipfile
+from datetime import date, datetime
+from pathlib import Path
+
+import duckdb
+import pytest
+from merx_fabric import bundle, pipeline
+from merx_fabric.deploy import (
+    WORKSPACE_DIR,
+    UnresolvedReferenceError,
+    item_folders,
+    references,
+    resolve_references,
+)
+from merx_fabric.onelake import plan_upload
+from merx_fabric.sources import (
+    WHOLE_FILE_FORMATS,
+    as_parameter_default,
+    connection_name,
+    copy_sources,
+)
+
+from merx.config import REPO_ROOT
+from merx.contracts import load_contracts
+from merx.reference import load_reference
+
+
+@pytest.fixture(scope="module")
+def contracts():
+    return load_contracts(load_reference())
+
+
+# ------------------------------------------------------------------ sources
+
+
+def test_every_whole_file_contract_is_fetched_once(contracts):
+    sources = copy_sources(contracts)
+    fetched = [entry["dataset"] for entries in sources.values() for entry in entries]
+    expected = sorted(c.id for c in contracts if c.source.format in WHOLE_FILE_FORMATS)
+    assert sorted(fetched) == expected
+    assert len(fetched) == len(set(fetched))
+
+
+def test_every_fetched_host_has_a_pipeline_loop(contracts):
+    assert set(copy_sources(contracts)) == set(pipeline.HOSTS.values())
+
+
+def test_entries_use_the_raw_zone_layout(contracts):
+    by_id = {c.id: c for c in contracts}
+    for entries in copy_sources(contracts).values():
+        for entry in entries:
+            contract = by_id[entry["dataset"]]
+            folder = f"raw/{contract.source.provider}/{contract.id}"
+            yearly = contract.source.partitions is not None
+            assert entry["folder"] == (folder + "/{year}" if yearly else folder)
+            assert ("{year}" in entry["relative_url"]) == yearly
+            assert entry["relative_url"].startswith("/")
+            assert entry["suffix"].startswith(".")
+
+
+def test_parameter_default_survives_being_inside_a_json_string(contracts):
+    entries = copy_sources(contracts)["www.eia.gov"]
+    document = '{"defaultValue": "' + as_parameter_default(entries) + '"}'
+    assert json.loads(json.loads(document)["defaultValue"]) == entries
+
+
+# ----------------------------------------------------------------- pipeline
+
+
+def test_pipeline_file_is_in_step_with_its_generator():
+    path = WORKSPACE_DIR / "pl_merx_ingest.DataPipeline" / "pipeline-content.json"
+    assert path.read_text(encoding="utf-8") == pipeline.render(), "run `merx-fabric render`"
+
+
+def test_pipeline_references_are_ones_the_deployer_resolves():
+    refs = references(pipeline.render())
+    kinds = {ref.partition(":")[0] for ref in refs}
+    assert kinds <= {"workspace.id", "Lakehouse", "Notebook", "Connection", "Sources"}
+    notebooks = {f.display_name for f in item_folders() if f.type == "Notebook"}
+    assert {r.removeprefix("Notebook:") for r in refs if r.startswith("Notebook:")} <= notebooks
+    hosts = set(pipeline.HOSTS.values())
+    assert {r.removeprefix("Sources:") for r in refs if r.startswith("Sources:")} == hosts
+    connections = {connection_name(h) for h in hosts}
+    assert {r.removeprefix("Connection:") for r in refs if r.startswith("Connection:")} == (
+        connections
+    )
+
+
+def test_each_loop_reads_its_own_parameter():
+    properties = pipeline.definition()["properties"]
+    loops = [a for a in properties["activities"] if a["type"] == "ForEach"]
+    assert len(loops) == len(pipeline.HOSTS)
+    for loop in loops:
+        name = loop["name"].removeprefix("fetch_")
+        assert f"parameters.{name}_files" in loop["typeProperties"]["items"]["value"]
+        assert f"{name}_files" in properties["parameters"]
+
+
+def test_bronze_waits_for_every_loop_even_a_failed_one():
+    activities = {a["name"]: a for a in pipeline.definition()["properties"]["activities"]}
+    waits = activities["nb_bronze"]["dependsOn"]
+    assert {d["activity"] for d in waits} == {f"fetch_{n}" for n in pipeline.HOSTS}
+    assert all(d["dependencyConditions"] == ["Completed"] for d in waits)
+    assert activities["nb_staged"]["dependsOn"][0]["activity"] == "nb_bronze"
+
+
+def test_landed_file_names_match_what_bronze_accepts():
+    """The pipeline's file name expression and bronze's pattern must agree."""
+    source = _notebook("nb_bronze")
+    assert "Z__(fabric|[0-9a-f]{12})" in source
+    assert "'Z__fabric', item().suffix" in pipeline.render()
+
+
+# ------------------------------------------------------------------ deploy
+
+
+def test_references_resolve_or_stop_the_deploy():
+    text = '{"a": "{{Notebook:nb_bronze}}", "b": "{{workspace.id}}"}'
+    resolved = resolve_references(text, {"Notebook:nb_bronze": "n1", "workspace.id": "w1"}.get)
+    assert resolved == '{"a": "n1", "b": "w1"}'
+    with pytest.raises(UnresolvedReferenceError, match="Notebook:nb_bronze"):
+        resolve_references(text, {"workspace.id": "w1"}.get)
+
+
+def test_item_folders_match_their_platform_files():
+    folders = {(f.display_name, f.type) for f in item_folders()}
+    assert folders == {
+        ("lh_merx", "Lakehouse"),
+        ("nb_bronze", "Notebook"),
+        ("nb_staged", "Notebook"),
+        ("pl_merx_ingest", "DataPipeline"),
+    }
+
+
+# --------------------------------------------------------------- notebooks
+
+
+def _notebook(name: str) -> str:
+    return (WORKSPACE_DIR / f"{name}.Notebook" / "notebook-content.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged"])
+def test_notebooks_are_python_in_fabric_format(name):
+    source = _notebook(name)
+    assert source.startswith("# Fabric notebook source")
+    ast.parse(source)
+
+
+def test_bronze_reads_the_status_column_where_the_schema_puts_it():
+    """`parse` returns tuples; the filter on status indexes into them by position."""
+    tree = ast.parse(_notebook("nb_bronze"))
+    schema = next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "FILE_SCHEMA"
+    )
+    names = [field.args[0].value for field in schema.args[0].elts]
+    assert f'r[0][{names.index("status")}] == "ok"' in _notebook("nb_bronze")
+
+
+# ------------------------------------------------------------------ bundle
+
+
+def test_code_zip_holds_the_package_and_is_reproducible():
+    first, second = bundle.code_zip(), bundle.code_zip()
+    assert first == second
+    names = zipfile.ZipFile(io.BytesIO(first)).namelist()
+    assert "merx/engine/formats.py" in names
+    assert "merx/engine/knowledge.py" in names
+    assert all(name.startswith("merx/") and name.endswith(".py") for name in names)
+
+
+def test_what_spark_imports_needs_no_duckdb():
+    """The Spark runtime has no DuckDB: the readers and the knowledge-time rule must
+    import without it (D-034)."""
+    code = (
+        "import sys; sys.modules['duckdb'] = None; sys.modules['pyarrow'] = None\n"
+        "import merx.engine.formats, merx.engine.knowledge, merx.contracts\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def _database(tmp_path: Path) -> Path:
+    path = tmp_path / "merx.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute("CREATE SCHEMA meta; CREATE SCHEMA staged")
+    con.execute(
+        "CREATE TABLE meta.raw_manifest (path VARCHAR, dataset_id VARCHAR, provider VARCHAR, "
+        "url VARCHAR, fetched_at_utc TIMESTAMP, sha256 VARCHAR, bytes BIGINT, "
+        "partition VARCHAR, origin VARCHAR, archive_url VARCHAR)"
+    )
+    con.execute(
+        "INSERT INTO meta.raw_manifest VALUES "
+        "('raw/eia/a/2.xls', 'a', 'eia', 'u', '2026-10-02 00:00:00', 's', 1, NULL, 'direct', NULL),"
+        "('raw/eia/a/1.xls', 'a', 'eia', 'u', '2014-01-01 12:00:00', 's', 1, NULL, 'archive', 'w')"
+    )
+    con.execute(
+        'CREATE TABLE staged."a" (measure VARCHAR, valid_date DATE, period INTEGER, value DOUBLE)'
+    )
+    con.execute(
+        'INSERT INTO staged."a" VALUES '
+        "('price', '2026-01-02', 0, 1.5), ('price', '2026-01-05', 0, NULL)"
+    )
+    con.close()
+    return path
+
+
+def test_manifest_lines_are_oldest_first_with_iso_times(tmp_path):
+    lines = bundle.manifest_lines(_database(tmp_path)).decode().splitlines()
+    records = [json.loads(line) for line in lines]
+    assert [r["origin"] for r in records] == ["archive", "direct"]
+    assert datetime.fromisoformat(records[0]["fetched_at_utc"]) == datetime(2014, 1, 1, 12)
+
+
+def test_expected_staged_keeps_every_row_including_nulls(tmp_path):
+    out = tmp_path / "expected.parquet"
+    assert bundle.expected_staged(_database(tmp_path), out) == 2
+    rows = duckdb.sql(f"SELECT * FROM '{out.as_posix()}' ORDER BY valid_date").fetchall()
+    assert rows == [
+        ("a", "price", date(2026, 1, 2), 0, 1.5),
+        ("a", "price", date(2026, 1, 5), 0, None),
+    ]
+
+
+# ----------------------------------------------------------------- onelake
+
+
+def test_upload_plan_sends_only_missing_or_changed_files(tmp_path):
+    (tmp_path / "eia" / "a").mkdir(parents=True)
+    (tmp_path / "eia" / "a" / "same.xls").write_bytes(b"12345")
+    (tmp_path / "eia" / "a" / "new.xls").write_bytes(b"1")
+    (tmp_path / "eia" / "a" / "short.xls").write_bytes(b"123")
+    remote = {"Files/raw/eia/a/same.xls": 5, "Files/raw/eia/a/short.xls": 2}
+    planned = [remote_path for _, remote_path in plan_upload(tmp_path, "Files/raw", remote)]
+    assert planned == ["Files/raw/eia/a/new.xls", "Files/raw/eia/a/short.xls"]
+
+
+def test_package_imports_on_the_spark_runtimes_python():
+    """The Spark runtime runs Python 3.13, the main system 3.14. 3.14 evaluates
+    annotations lazily, so an annotation may name a class not yet defined; 3.13 evaluates
+    it on the spot and fails to import (found live: `-> Source` inside `Source`). Every
+    module must parse as 3.13 and name no class before it exists."""
+    package = REPO_ROOT / "src" / "merx"
+    problems = []
+    for path in sorted(package.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 13))
+        if any(isinstance(n, ast.ImportFrom) and n.module == "__future__" for n in tree.body):
+            continue
+        defined_at = {n.name: i for i, n in enumerate(tree.body) if isinstance(n, ast.ClassDef)}
+        for i, node in enumerate(tree.body):
+            if not isinstance(node, ast.ClassDef | ast.FunctionDef):
+                continue
+            for sub in ast.walk(node):
+                annotations = []
+                if isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef):
+                    arguments = sub.args.posonlyargs + sub.args.args + sub.args.kwonlyargs
+                    annotations = [a.annotation for a in arguments if a.annotation]
+                    annotations += [sub.returns] if sub.returns else []
+                elif isinstance(sub, ast.AnnAssign):
+                    annotations = [sub.annotation]
+                for annotation in annotations:
+                    for name in ast.walk(annotation):
+                        if isinstance(name, ast.Name) and defined_at.get(name.id, -1) >= i:
+                            problems.append(f"{path.name}:{sub.lineno} names {name.id}")
+    assert problems == []

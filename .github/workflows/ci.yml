@@ -19,11 +19,12 @@ jobs:
           python-version: "3.14"
           cache: pip
       - name: Install
-        run: pip install -e ".[dev]"
+        # The Fabric port's plumbing is tested here too; its tests never call Fabric.
+        run: pip install -e ".[dev]" -e fabric
       - name: Format
-        run: ruff format --check src tests
+        run: ruff format --check src tests fabric
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests fabric
       # Tests never touch the network: sources are replaced by synthetic files.
       - name: Test
         run: pytest

@@ -17,11 +17,13 @@ uses them.
 | **Benchmarking revision** | A release that rewrites years of past values at once, because the publisher has replaced its own estimates with the figures states or companies finally reported. EIA's monthly production series do this roughly once a year; a routine monthly release changes only the last two months. |
 | **Bitemporal** | Storing two times per fact: when it applied (valid time) and when we learned it (knowledge time). |
 | **Blocking check** | An asset check whose failure stops anything downstream in the same run. Here: error-severity checks on tier 1 datasets. |
+| **Bronze / silver (medallion)** | Layer names for a lakehouse. Bronze holds data as parsed from the raw files, every version kept; silver holds the current, cleaned view built from it. |
 | **Build (staged build)** | One rebuild of a staged table, identified by a fingerprint of the raw files it came from. Check results and publications refer to it. |
 | **Break (reconciliation)** | A disagreement between two channels for the same value: different values, or a date only one of them has. |
 | **Brent** | The main international crude oil price benchmark, originally for oil from the North Sea. |
 | **Carried-forward value** | A value repeated from the previous date to fill a day with no real observation, such as a market holiday. |
 | **CFTC (Commodity Futures Trading Commission)** | The US regulator of futures markets. Publishes weekly reports of who holds futures positions. |
+| **Copy activity** | The Data Factory step that reads from a source (here a URL) and writes to a destination (here a lakehouse folder) without changing the bytes. |
 | **COT (Commitments of Traders)** | The CFTC's weekly report of futures positions by type of trader, as of Tuesday and published the following Friday. |
 | **Carbon intensity** | How much carbon dioxide came with each unit of electricity, in grams of CO2 per kilowatt hour. It rises and falls through the day with the generation mix. |
 | **Channel** | One way a source delivers the same data, such as a spreadsheet download or an API. Two channels can disagree. |
@@ -32,10 +34,15 @@ uses them.
 | **Clock change** | The two days a year local clocks shift. In Great Britain the electricity day then has 46 or 50 half-hourly settlement periods instead of 48. |
 | **Dagster** | An open-source orchestrator: it runs pipeline steps in order, on schedules, and records every run and check. |
 | **Data contract** | A declarative description of a dataset: source, schema, units, calendar, tier, release schedule, owner and rules. |
+| **Data Factory pipeline** | Microsoft Fabric's orchestration item: a graph of activities (copies, loops, notebooks) run on demand or on a schedule. |
+| **Delta table** | A table stored as Parquet files plus a transaction log, so writes are atomic and old versions can be read. Every lakehouse table is one. |
 | **Deploy key** | A key that grants a machine, rather than a person, access to one system for one purpose. Here it can start a deploy and nothing else. |
 | **DuckDB** | An analytical SQL database that runs inside the program using it and stores everything in one file. Allows one writing process per file. |
 | **EIA (U.S. Energy Information Administration)** | The statistics agency of the US Department of Energy. Publishes energy prices, stocks and production data. |
 | **Exception** | A failing check turned into a work item: owner, when it opened and closed, how often it was seen, and its root cause. |
+| **Executor (Spark)** | A worker process that runs part of a Spark job. Here each executor task parses one raw file. |
+| **Fabric capacity** | The pool of compute a Fabric workspace runs on, billed while it runs. Paused, it costs nothing and nothing in its workspaces can run. |
+| **ForEach** | A pipeline activity that runs the activities inside it once per item of a list, several at a time. |
 | **Forecast error** | How far a prediction turned out to be from what happened. The mean error shows whether a forecast leans high or low; the mean absolute error shows how far off it typically is either way. |
 | **FOB (free on board)** | A price for a cargo at the point of loading, before shipping costs. |
 | **Freshness check** | Fails when the newest value in a dataset is older than a stated number of days. Looks at the data, not at the file's date. |
@@ -46,6 +53,8 @@ uses them.
 | **Henry Hub** | A natural gas pipeline hub in Erath, Louisiana; its price is the main US natural gas benchmark. |
 | **Idempotent** | Running a step twice gives the same result as running it once. Staging is idempotent: it rebuilds the table from one raw file. |
 | **Knowledge time** | The moment a value became known to us. Used to rebuild history "as known then". |
+| **Lakehouse** | A Fabric item holding files (`Files/`) and Delta tables (`Tables/`) in OneLake, readable by Spark and by SQL. |
+| **Livy** | The REST interface for running code in a Spark session, statement by statement. Used here to see a failing notebook cell's error. |
 | **Long form** | A table shape with one row per (measure, date) and a single value column, rather than one column per measure. |
 | **Lower 48** | The 48 contiguous US states: the United States without Alaska and Hawaii. Gas reports use it because neither is connected to the North American pipeline network, so their gas cannot reach the market the price is set in. The Lower 48 behaves as one connected system — gas stored in Louisiana in summer can be burned in Boston in winter. |
 | **MAD (median absolute deviation)** | A robust measure of spread: the median of the distances from the median. Unlike standard deviation, one spike does not distort it. |
@@ -53,12 +62,15 @@ uses them.
 | **Manifest** | The table recording every raw download: where it came from, when, its hash and size. |
 | **Marketed production** | Gas that left the field for sale: gross withdrawals less the gas reinjected to maintain pressure, vented or flared. Smaller than gross withdrawals, larger than what reaches a consumer. |
 | **Measure** | One named number a dataset reports per date, e.g. `price`, or `managed_money_long` in a positioning report. |
+| **Microsoft Fabric** | Microsoft's analytics platform: lakehouse, Spark, pipelines, warehouse and Power BI on one storage layer, OneLake. |
 | **MMBtu** | One million British thermal units, the standard unit for pricing natural gas in the US. |
 | **MMcf** | Million cubic feet of natural gas (the first M is the Roman thousand, so MM is a million). A thousand MMcf is one Bcf. |
 | **Non-reportable positions** | Positions of traders too small to be reported individually; the CFTC derives them as the remainder of open interest. |
 | **NYMEX (New York Mercantile Exchange)** | The exchange where WTI crude oil and Henry Hub natural gas futures trade. |
+| **OneLake** | Fabric's single data lake. It speaks the Azure Data Lake Storage Gen2 (ADLS Gen2) protocol, so files are written with the same three calls: create, append, flush. |
 | **Open interest** | The number of futures contracts open at a point in time. Each has a long and a short side. |
 | **Ops console** | The operations view (`/ops`): dataset status, checks, exceptions, missing values, reconciliation and detector scores. |
+| **Parity check** | Comparing two systems' outputs row for row. Here `silver.staged` against the main system's staged tables. |
 | **Partition** | One slice of a dataset that is fetched and tracked on its own, such as one year of a source published as yearly files. |
 | **Permian** | The oil and gas basin across West Texas and south-east New Mexico, and the largest single source of US crude. It is a basin, not a state: EIA publishes production by state, so Texas is used here as a stated proxy (D-030). |
 | **Provenance** | Where a number came from and what happened to it on the way: the publisher, the request that fetched it, the file it arrived in, and the terms it is published under. On the client page it is derived from the contract and the raw manifest, never written by hand. |
@@ -71,6 +83,7 @@ uses them.
 | **Publish gate** | The rule that decides whether a staged build reaches users: every check must have run on it, and for tier 1 no error-level check may fail. |
 | **Published layer** | The tables (`published.<id>`) that passed the publish gate: the only data the client view reads. |
 | **Quarantine (detector)** | A flagged value is not used as the reference or in the yardstick for judging later values, so one bad value cannot distort the next judgements. |
+| **Quarantine (raw file)** | A raw file that fails to parse, recorded with its error and left out of everything downstream, so it is reported once instead of failing every run. |
 | **Raw zone (landing zone)** | Where downloads are stored exactly as received, never edited. Everything downstream is rebuilt from it. |
 | **Recall** | Of the values that are truly wrong, the share a detector flags. Low recall means errors reach users. |
 | **Reconciliation** | Comparing two independent copies of the same data value by value, and explaining every difference. |
@@ -107,5 +120,6 @@ uses them.
 | **Wayback Machine** | The Internet Archive's public collection of dated copies of web pages and files. Used here to recover past versions of source files. |
 | **Withdrawal** | A value that was in an earlier version of a dataset and is missing from the current one. |
 | **Working gas** | The gas in storage that can actually be withdrawn and sold, as opposed to the base gas left in place permanently to keep the reservoir at usable pressure. EIA's weekly storage figure is working gas only. |
+| **Workspace (Fabric)** | A container for Fabric items (lakehouses, notebooks, pipelines) on one capacity. |
 | **WTI (West Texas Intermediate)** | The main US crude oil price benchmark, priced at Cushing, Oklahoma. |
 | **Z-score** | How many typical deviations a value lies from normal. The robust version uses the median and MAD instead of the mean and standard deviation. |
