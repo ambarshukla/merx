@@ -60,7 +60,8 @@ from merx.sources.partitions import CHUNKED_FETCH, fetch_range, monthly_partitio
 API_KEY_FORMATS = {"eia_api_v2"}
 SETTINGS = json.loads(Path(LOCAL_CODE, "settings.json").read_text())
 CONTRACTS = [load_contract(p) for p in sorted(Path(LOCAL_CODE, "contracts").glob("*.yaml"))]
-TO_FETCH = [c for c in CONTRACTS if c.source.format in CHUNKED_FETCH | API_KEY_FORMATS]
+FORMATS = set(CHUNKED_FETCH) | API_KEY_FORMATS  # CHUNKED_FETCH is a dict
+TO_FETCH = [c for c in CONTRACTS if c.source.format in FORMATS]
 print(f"{len(TO_FETCH)} of {len(CONTRACTS)} contracts are fetched here")
 
 # METADATA ********************

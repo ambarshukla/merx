@@ -1,12 +1,13 @@
 """The ingest pipeline's definition, generated rather than hand-written.
 
 Three hosts, three loops that differ only in their connection and their list of files, a
-notebook that fetches the date-range APIs (D-038), then bronze, and after it staging and
-the point-in-time history side by side (D-039). Writing that out by hand would be three
-copies of one Copy activity drifting apart, so the JSON is built here and written to
+notebook that fetches the date-range APIs and the EIA API (D-038, D-040), then bronze,
+and after it staging and the point-in-time history side by side (D-039). Writing that
+out by hand would be three copies of one Copy activity drifting apart, so the JSON is
+built here and written to
 `fabric/workspace/pl_merx_ingest.DataPipeline/pipeline-content.json`, where a test keeps
-the file and this function in step. Ids are still `{{...}}` references, resolved per
-workspace at deploy time (D-035).
+the file and this function in step. Ids are still
+`{{...}}` references, resolved per workspace at deploy time (D-035).
 
 Each file lands as `<folder>/<fetched_at>Z__fabric<suffix>`, the raw zone's naming
 with `fabric` where the main system puts a checksum prefix (bronze computes the real
@@ -137,27 +138,45 @@ def _notebook(name: str, after: list[str], condition: str) -> dict:
     }
 
 
+def _fail_if_failed(name: str) -> dict:
+    """A Fail activity that runs only when `name` failed.
+
+    Bronze waits on `Completed`, so a fetch that fails is a handled failure as far as the
+    pipeline is concerned, and the run would end `Succeeded` (seen live 2026-12-19). A run
+    fails only when one of its last activities fails; this is one, so it carries the
+    failure through to the run's status while bronze still parses what did land."""
+    return {
+        "name": f"fail_{name}",
+        "type": "Fail",
+        "dependsOn": [{"activity": name, "dependencyConditions": ["Failed"]}],
+        "typeProperties": {
+            "message": f"{name} failed; bronze ran on what did land. See {name}'s error.",
+            "errorCode": "FetchFailed",
+        },
+    }
+
+
 def definition() -> dict:
     loops = [_loop(name, host) for name, host in HOSTS.items()]
+    fetches = [loop["name"] for loop in loops] + [FETCH_NOTEBOOK]
     return {
         "properties": {
             "description": (
                 "Fetch every whole-file source into Files/raw (one loop per host, the "
                 "file lists generated from the contracts) and the date-range APIs "
-                "(nb_fetch_api), then parse new raw files into bronze and rebuild "
-                "silver.staged and silver.pit. Bronze runs once every fetch has "
+                "and the EIA API (nb_fetch_api), then parse new raw files into bronze and "
+                "rebuild silver.staged and silver.pit. Bronze runs once every fetch has "
                 "finished, even if one failed, so one unreachable host does not hold "
-                "back the others; the run still reports the failure."
+                "back the others; a fail_ activity per fetch still fails the run."
             ),
             "activities": [
                 *loops,
                 _notebook(FETCH_NOTEBOOK, [], "Succeeded"),
                 # Completed, not Succeeded: parse whatever did land.
-                _notebook(
-                    "nb_bronze", [loop["name"] for loop in loops] + [FETCH_NOTEBOOK], "Completed"
-                ),
+                _notebook("nb_bronze", fetches, "Completed"),
                 _notebook("nb_staged", ["nb_bronze"], "Succeeded"),
                 _notebook("nb_pit", ["nb_bronze"], "Succeeded"),
+                *(_fail_if_failed(name) for name in fetches),
             ],
             "parameters": {
                 f"{name}_files": {"type": "string", "defaultValue": f"{{{{Sources:{host}}}}}"}

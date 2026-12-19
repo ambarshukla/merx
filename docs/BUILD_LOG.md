@@ -1107,3 +1107,27 @@ run, including the carbon intensity dataset's 9,983 revisions (5,852 half-hours 
 at least once, forecasts and outturns about equally) and the EIA API datasets that the
 main system's own tables have not caught up with yet. The whole pipeline (31 copies, the
 API fetch, bronze, staging, history) ran green end to end.
+
+## 2026-12-19: Fabric fetches the EIA API, key from a key vault
+
+**Built.** `nb_fetch_api` fetches the three EIA API datasets with merx's own
+`eia_api.fetch_all`, reading the key from an Azure key vault at run time (D-040);
+`upload-code` writes `settings.json` with the vault's address and the secret's name. All
+36 datasets are now fetched on Fabric: 31 by Copy activities, 5 by the notebook. A `Fail`
+activity per fetch makes a failed fetch fail the run (D-041).
+
+**First run: a silent failure.** The notebook combined `CHUNKED_FETCH` (a dict) with a set
+using `|`, which raises a `TypeError`; the first cell failed and nothing was fetched. The
+pipeline still ended `Succeeded`, because bronze runs on `Completed`, and parity read as
+before because nothing had changed. Found only by listing the raw folder for today's
+files. Fixed, with a test that evaluates the notebook's selection line against the real
+registry, and the run-status gap closed by D-041.
+
+**Second run, predictions first.** Predicted 5 files landed with no failure, the three EIA
+API datasets still matching the main system with the same row counts (EIA had not
+published since the main system's last fetch), staged parity 24 match / 12 newer / 0
+mismatch, pit parity 36/36, and no `Fail` activity run. Result: as predicted. The three
+EIA files are **byte-identical** to the main system's files from the day before (same
+SHA-256), and contain neither the key nor the `api_key` field the API echoes back.
+Elexon gained 142 half-hours over the main system's snapshot, carbon intensity revised 98.
+

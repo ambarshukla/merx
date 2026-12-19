@@ -25,10 +25,10 @@ public sources ──(pl_merx_ingest: Copy activities + nb_fetch_api)──▶ F
 | `nb_staged` | Rebuilds `silver.staged` (the newest direct download per dataset and partition) and, when the export is present, compares it with the main system. |
 | `nb_fetch_api` | Fetches what a Copy activity cannot, with merx's own fetch code: the sources that cap their date range (Elexon, carbon intensity), one file per source for the current month, and the EIA API, whose key it reads from a key vault at run time. |
 | `nb_pit` | Rebuilds `silver.pit`, every version of every value with when it was known and how it ended, from `bronze.observations`, and compares it with merx's own replay of the same raw files. |
-| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, `nb_fetch_api` fetches the date-range APIs and the EIA API, then bronze, staged and pit run. The file lists are generated from the contracts at deploy time. |
+| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, `nb_fetch_api` fetches the date-range APIs and the EIA API, then bronze, staged and pit run. A failed fetch still fails the run (D-041). The file lists are generated from the contracts at deploy time. |
 
 What the pipeline fetches and what it does not is explained in
-[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-040 in
+[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-041 in
 [`docs/DECISIONS.md`](../docs/DECISIONS.md).
 
 ## Running it

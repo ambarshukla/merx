@@ -1,6 +1,6 @@
 {
   "properties": {
-    "description": "Fetch every whole-file source into Files/raw (one loop per host, the file lists generated from the contracts) and the date-range APIs (nb_fetch_api), then parse new raw files into bronze and rebuild silver.staged and silver.pit. Bronze runs once every fetch has finished, even if one failed, so one unreachable host does not hold back the others; the run still reports the failure.",
+    "description": "Fetch every whole-file source into Files/raw (one loop per host, the file lists generated from the contracts) and the date-range APIs and the EIA API (nb_fetch_api), then parse new raw files into bronze and rebuild silver.staged and silver.pit. Bronze runs once every fetch has finished, even if one failed, so one unreachable host does not hold back the others; a fail_ activity per fetch still fails the run.",
     "activities": [
       {
         "name": "fetch_eia",
@@ -379,6 +379,70 @@
         "typeProperties": {
           "notebookId": "{{Notebook:nb_pit}}",
           "workspaceId": "{{workspace.id}}"
+        }
+      },
+      {
+        "name": "fail_fetch_eia",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "fetch_eia",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "message": "fetch_eia failed; bronze ran on what did land. See fetch_eia's error.",
+          "errorCode": "FetchFailed"
+        }
+      },
+      {
+        "name": "fail_fetch_cftc",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "fetch_cftc",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "message": "fetch_cftc failed; bronze ran on what did land. See fetch_cftc's error.",
+          "errorCode": "FetchFailed"
+        }
+      },
+      {
+        "name": "fail_fetch_worldbank",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "fetch_worldbank",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "message": "fetch_worldbank failed; bronze ran on what did land. See fetch_worldbank's error.",
+          "errorCode": "FetchFailed"
+        }
+      },
+      {
+        "name": "fail_nb_fetch_api",
+        "type": "Fail",
+        "dependsOn": [
+          {
+            "activity": "nb_fetch_api",
+            "dependencyConditions": [
+              "Failed"
+            ]
+          }
+        ],
+        "typeProperties": {
+          "message": "nb_fetch_api failed; bronze ran on what did land. See nb_fetch_api's error.",
+          "errorCode": "FetchFailed"
         }
       }
     ],

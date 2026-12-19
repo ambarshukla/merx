@@ -154,6 +154,37 @@ def test_bronze_waits_for_every_loop_even_a_failed_one():
     assert activities["nb_pit"]["dependsOn"][0]["activity"] == "nb_bronze"
 
 
+def test_a_failed_fetch_fails_the_run_even_though_bronze_runs():
+    """Bronze runs on Completed, which handles a fetch's failure; without a Fail activity
+    on each fetch's Failed path the run ended Succeeded with nothing fetched (2026-12-19)."""
+    activities = pipeline.definition()["properties"]["activities"]
+    fetches = [a["name"] for a in activities if a["type"] == "ForEach"] + [pipeline.FETCH_NOTEBOOK]
+    fails = {a["name"]: a for a in activities if a["type"] == "Fail"}
+    assert set(fails) == {f"fail_{name}" for name in fetches}
+    for name in fetches:
+        assert fails[f"fail_{name}"]["dependsOn"] == [
+            {"activity": name, "dependencyConditions": ["Failed"]}
+        ]
+    depended_on = {d["activity"] for a in activities for d in a["dependsOn"]}
+    assert not depended_on & set(fails), "a Fail activity must be a last activity"
+
+
+def test_fetch_notebook_selection_runs_against_the_real_registry(contracts):
+    """The notebook's selection line, evaluated with merx's own objects: it once combined
+    a dict with a set, which only failed on Fabric."""
+    from merx.sources.partitions import CHUNKED_FETCH
+
+    source = _notebook("nb_fetch_api")
+    lines = [ln for ln in source.splitlines() if ln.startswith(("API_KEY_FORMATS =", "FORMATS ="))]
+    scope = {"CHUNKED_FETCH": CHUNKED_FETCH}
+    for line in lines:
+        exec(line, scope)
+    assert len(lines) == 2
+    assert sorted(c.id for c in contracts if c.source.format in scope["FORMATS"]) == sorted(
+        c.id for c in contracts if fetched_by(c) == "notebook"
+    )
+
+
 def test_landed_file_names_match_what_bronze_accepts():
     """The pipeline's file name expression and bronze's pattern must agree."""
     source = _notebook("nb_bronze")

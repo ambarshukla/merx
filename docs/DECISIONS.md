@@ -1122,3 +1122,22 @@ message is scrubbed of the key before it is printed. The raw file goes to
 With this, every one of the 36 datasets is fetched on Fabric: 31 by Copy activities and
 5 by `nb_fetch_api`.
 
+## D-041: A fetch that fails fails the pipeline run, while bronze still runs (2026-12-19)
+
+**Context.** Bronze depends on every fetch with the condition `Completed`, so one
+unreachable host does not hold back the others (D-035). The pipeline's description said
+the run would still report the failure. It did not: on 2026-12-19 `nb_fetch_api` failed
+on its first cell, nothing was fetched, and the run ended `Succeeded`, with parity looking
+fine because the data it compared was a day old. A run fails only when one of its last
+activities fails, and a failure that a `Completed` dependency has handled is not one.
+
+**Options.** (a) Bronze on `Succeeded`: honest, but one bad host stops every dataset.
+(b) Check the activities' statuses after the run from outside: the scheduled run has no
+outside. (c) A `Fail` activity per fetch, on that fetch's `Failed` path.
+
+**Decision: (c).** `fail_<fetch>` runs only when its fetch failed, and it is a last
+activity, so the run ends `Failed` and names the fetch, while bronze, staged and pit still
+run on whatever did land. When the fetch succeeds its `Fail` activity is skipped, and a
+skipped last activity does not fail a run. A test asserts every fetch has one and that
+nothing depends on them.
+
