@@ -13,6 +13,10 @@ changed the value (``revised``) or no longer contained it (``withdrawn``); it is
 for the version that is current now. From this table, the dataset *as known at* any
 moment can be rebuilt, and every revision can be listed.
 
+A raw file that cannot be read is left out of the replay and reported, not allowed to
+stop it (D-037): the files before and after it still describe the dataset, and a
+rebuild that stops leaves the whole history frozen at the last good run.
+
 Files of a partitioned dataset are compared only with earlier files of the same
 partition. Values are compared exactly, and a missing value (NULL) is a value like any
 other, so a gap that is later filled is a revision.
@@ -27,6 +31,8 @@ import pyarrow as pa
 from merx.contracts import Contract
 from merx.engine import formats
 from merx.engine.stage import knowledge_time_for
+from merx.sources import SourceFormatError
+from merx.sources.worldbank import PinkSheetError
 from merx.store.raw import RawZone
 
 
@@ -46,14 +52,29 @@ def pit_table(contract: Contract) -> str:
     return f'pit."{contract.id}"'
 
 
-def replay(contract: Contract, zone: RawZone) -> list[tuple]:
+# What a reader raises for a file that is not what the source promised. Anything else
+# (a bug in merx itself) still stops the rebuild.
+UNREADABLE = (SourceFormatError, PinkSheetError)
+
+
+def replay(
+    contract: Contract, zone: RawZone, unreadable: list[tuple[str, str]] | None = None
+) -> list[tuple]:
     """Rows of (measure, valid_date, period, valid_time, value, known_from, known_to,
-    ended_by, raw_path, origin), from every raw file in knowledge-time order."""
+    ended_by, raw_path, origin), from every raw file in knowledge-time order.
+
+    Files a reader rejects are skipped; each is appended to ``unreadable`` as
+    (raw path, reason) when a list is passed."""
     rows: list[tuple] = []
     current: dict[tuple[str | None, str, date, int], _Open] = {}
     previous: tuple[datetime, str] | None = None
     for landed in zone.history(contract.id):
-        read = formats.read(zone.read(landed), contract, landed.partition)
+        try:
+            read = formats.read(zone.read(landed), contract, landed.partition)
+        except UNREADABLE as e:
+            if unreadable is not None:
+                unreadable.append((landed.path, str(e)))
+            continue
         observations = read.observations
         at = knowledge_time_for(landed, read)
         # The raw zone hands files over in fetch order, and the correction above only
@@ -101,7 +122,8 @@ def _row(key, version: _Open, known_to: datetime | None, ended_by: str | None) -
 
 def build(con: duckdb.DuckDBPyConnection, contract: Contract, zone: RawZone) -> dict:
     """Rebuild ``pit."<id>"`` from every raw file, and summarise it."""
-    rows = replay(contract, zone)
+    unreadable: list[tuple[str, str]] = []
+    rows = replay(contract, zone, unreadable)
     if not rows:
         raise ValueError(f"{contract.id}: no raw files to build history from")
     columns = [
@@ -141,6 +163,8 @@ def build(con: duckdb.DuckDBPyConnection, contract: Contract, zone: RawZone) -> 
         "withdrawn_versions": withdrawn,
         "first_known_utc": first_known,
         "raw_files": len(zone.history(contract.id)),
+        "unreadable_files": len(unreadable),
+        "unreadable": [f"{path}: {reason}" for path, reason in unreadable],
     }
 
 

@@ -113,6 +113,7 @@ uses them.
 | **Takeaway capacity** | How much a region's pipelines can carry out of it. Gas produced alongside oil has to go somewhere, so when production exceeds takeaway capacity the local price can turn negative: producers pay to have it taken away. |
 | **Tier** | How critical a dataset is. Tier 1 gets blocking checks and immediate alerts; lower tiers get warnings and next-day review. |
 | **Time to recover** | How long an exception stayed open, from the first failing check to the first passing one. |
+| **Torn read** | A page-by-page fetch during which the publisher changed the data, so its pages describe two different versions. Detected by the pages disagreeing on the total row count, and fetched again. |
 | **Valid date** | The date a value describes, as opposed to when it became known (knowledge time). |
 | **Version (point-in-time)** | One value of one (measure, date) during the time it was current, from when it became known to when it was revised or withdrawn. |
 | **Vintage** | One published version of a whole dataset: the file as it stood at one moment. Replaying vintages in knowledge-time order is what produces a revision history. |

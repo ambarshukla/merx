@@ -242,3 +242,83 @@ def test_exact_alignment_is_unchanged():
     rows = con.execute(reconcile._other_source("daily", "exact", 15)).fetchall()
     assert rows == [("price", date(2026, 1, 2), 0, 7.0)]
     con.close()
+
+
+# --- torn reads: rows added while the pages were being read (D-037) -------------------
+
+
+def _torn_then_whole(torn_reads: int):
+    """A fetch function whose first ``torn_reads`` reads see the series grow by a row
+    between the first page and the second, as EIA's API did on the live site. After
+    that the series holds still at its grown length."""
+    grown = [(date(2020, 4, 16) + timedelta(days=i), 20.0 + i) for i in range(8)]
+    reads = {"n": 0}
+
+    def fetch(url: str) -> bytes:
+        offset = int(parse_qs(urlparse(url).query)["offset"][0])
+        if offset == 0:
+            reads["n"] += 1
+        before = reads["n"] <= torn_reads and offset == 0
+        rows = grown[:7] if before else grown
+        return json.dumps(api_page(rows[offset : offset + 3], total=len(rows))).encode()
+
+    return fetch, grown, reads
+
+
+def test_a_torn_read_is_fetched_again_and_never_landed():
+    fetch, grown, reads = _torn_then_whole(torn_reads=1)
+    content = eia_api.fetch_all(fetch, API.source.url, "RWTC", "daily", SECRET)
+    assert reads["n"] == 2
+    assert eia_api.parse(content, "RWTC") == grown
+
+
+def test_a_read_that_stays_torn_fails_loudly():
+    fetch, _, reads = _torn_then_whole(torn_reads=99)
+    with pytest.raises(SourceFormatError, match="disagreed on the total"):
+        eia_api.fetch_all(fetch, API.source.url, "RWTC", "daily", SECRET)
+    assert reads["n"] == eia_api.FETCH_ATTEMPTS
+
+
+def test_history_leaves_out_an_unreadable_file_and_says_so(tmp_path):
+    """A torn file landed before the fetcher refetched them used to stop the whole
+    history rebuild, so the history stayed frozen at its last good run."""
+    from datetime import UTC, datetime
+
+    from merx.engine import pit
+    from merx.store.raw import RawZone
+
+    d1, d2 = date(2026, 11, 2), date(2026, 11, 3)
+
+    def pages(*page_list) -> bytes:
+        return json.dumps({"pages": list(page_list)}).encode()
+
+    zone = RawZone(tmp_path)
+    files = [
+        pages(api_page([(d1, 60.0)], total=1)),
+        pages(api_page([(d1, 60.0)], total=1), api_page([(d2, 61.0)], total=2)),  # torn
+        pages(api_page([(d1, 60.0), (d2, 61.5)], total=2)),
+    ]
+    for day, content in enumerate(files, start=3):
+        zone.land(
+            dataset_id=API.id,
+            provider="eia",
+            url=API.source.url,
+            content=content,
+            http_status=200,
+            headers={},
+            fetched_at_utc=datetime(2026, 11, day, 12, tzinfo=UTC),
+        )
+    con = connect(tmp_path)
+    try:
+        summary = pit.build(con, API, zone)
+        rows = con.execute(
+            f"SELECT valid_date, value, ended_by FROM {pit.pit_table(API)} "
+            "ORDER BY valid_date, known_from_utc"
+        ).fetchall()
+    finally:
+        con.close()
+    assert summary["raw_files"] == 3
+    assert summary["unreadable_files"] == 1
+    assert "pages disagree on the total" in summary["unreadable"][0]
+    # The torn file's 61.0 never becomes a version: d2 first appears from the third file.
+    assert rows == [(d1, 60.0, None), (d2, 61.5, None)]
