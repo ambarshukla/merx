@@ -16,6 +16,11 @@ notebook reads the same configuration the main system runs on.
 * every `staged.<dataset>` table as one Parquet file, the expected answer for the
   parity check: bronze must reproduce exactly what the main system staged from the
   same raw files.
+
+And one export computed rather than copied: the point-in-time history of every dataset,
+replayed by `merx.engine.pit` from the same raw files (D-039). Computed, because the
+main system's own `pit` tables can lag its raw zone (D-037); what Fabric must match is
+what merx's replay makes of these files.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from merx_fabric.onelake import OneLake
 CODE_DIR = "Files/code"
 MANIFEST_PATH = "Files/meta/raw_manifest.jsonl"
 EXPECTED_STAGED_PATH = "Files/meta/expected_staged.parquet"
+EXPECTED_PIT_PATH = "Files/meta/expected_pit.parquet"
 
 
 def code_zip(package_dir: Path = REPO_ROOT / "src" / "merx") -> bytes:
@@ -106,3 +112,52 @@ def expected_staged(database: Path, out: Path) -> int:
         return con.execute(f"SELECT count(*) FROM '{out.as_posix()}'").fetchone()[0]
     finally:
         con.close()
+
+
+PIT_COLUMNS = (
+    "measure",
+    "valid_date",
+    "period",
+    "valid_time_utc",
+    "value",
+    "known_from_utc",
+    "known_to_utc",
+    "ended_by",
+    "raw_path",
+    "origin",
+)
+
+
+def expected_pit(data_dir: Path, contracts: list, out: Path) -> tuple[int, int]:
+    """Replay every contract's raw files with merx's own `pit.replay` and write all the
+    versions to one Parquet file. Returns (rows, files left out as unreadable)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from merx.engine import pit
+    from merx.store.raw import RawZone
+
+    zone = RawZone(data_dir)
+    columns: dict[str, list] = {"dataset_id": [], **{c: [] for c in PIT_COLUMNS}}
+    unreadable: list[tuple[str, str]] = []
+    for contract in sorted(contracts, key=lambda c: c.id):
+        for row in pit.replay(contract, zone, unreadable):
+            columns["dataset_id"].append(contract.id)
+            for name, value in zip(PIT_COLUMNS, row, strict=True):
+                columns[name].append(value)
+    types = {
+        "dataset_id": pa.string(),
+        "measure": pa.string(),
+        "valid_date": pa.date32(),
+        "period": pa.int32(),
+        "valid_time_utc": pa.timestamp("us"),
+        "value": pa.float64(),
+        "known_from_utc": pa.timestamp("us"),
+        "known_to_utc": pa.timestamp("us"),
+        "ended_by": pa.string(),
+        "raw_path": pa.string(),
+        "origin": pa.string(),
+    }
+    table = pa.table({name: pa.array(values, types[name]) for name, values in columns.items()})
+    pq.write_table(table, out)
+    return table.num_rows, len(unreadable)

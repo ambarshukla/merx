@@ -12,9 +12,10 @@ public sources ──(pl_merx_ingest: Copy activities + nb_fetch_api)──▶ F
                                                           ▼
                                    bronze.raw_files   bronze.observations (every version)
                                                           │
-                                         nb_staged (newest direct file per partition)
-                                                          ▼
-                                   silver.staged ──▶ parity with the main system's staged tables
+                          nb_staged (newest direct file)        nb_pit (every version, replayed)
+                                          ▼                                      ▼
+                                   silver.staged                            silver.pit
+                                          └──────▶ parity with the main system ◀──┘
 ```
 
 | Item | What it is |
@@ -23,10 +24,11 @@ public sources ──(pl_merx_ingest: Copy activities + nb_fetch_api)──▶ F
 | `nb_bronze` | Parses each raw file once with `merx.engine.formats` and appends to `bronze.raw_files` and `bronze.observations`. Incremental and rerunnable. |
 | `nb_staged` | Rebuilds `silver.staged` (the newest direct download per dataset and partition) and, when the export is present, compares it with the main system. |
 | `nb_fetch_api` | Fetches the sources that cap their date range (Elexon, carbon intensity) with merx's own chunked fetch code, one file per source for the current month. |
+| `nb_pit` | Rebuilds `silver.pit`, every version of every value with when it was known and how it ended, from `bronze.observations`, and compares it with merx's own replay of the same raw files. |
 | `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, `nb_fetch_api` fetches the date-range APIs, then bronze and staged run. The file lists are generated from the contracts at deploy time. |
 
 What the pipeline fetches and what it does not is explained in
-[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-038 in
+[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-039 in
 [`docs/DECISIONS.md`](../docs/DECISIONS.md).
 
 ## Running it
@@ -43,7 +45,8 @@ python -m merx_fabric.cli upload-raw <data dir>   # raw/, its manifest, its stag
 python -m merx_fabric.cli deploy         # notebooks and the pipeline
 python -m merx_fabric.cli run nb_bronze
 python -m merx_fabric.cli run nb_staged
-python -m merx_fabric.cli parity         # silver.staged against the main system
+python -m merx_fabric.cli run nb_pit
+python -m merx_fabric.cli parity         # silver.staged and silver.pit against the main system
 python -m merx_fabric.cli run pl_merx_ingest      # today's files, then bronze and silver
 ```
 

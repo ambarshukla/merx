@@ -128,6 +128,7 @@ def test_bronze_waits_for_every_loop_even_a_failed_one():
     }
     assert all(d["dependencyConditions"] == ["Completed"] for d in waits)
     assert activities["nb_staged"]["dependsOn"][0]["activity"] == "nb_bronze"
+    assert activities["nb_pit"]["dependsOn"][0]["activity"] == "nb_bronze"
 
 
 def test_landed_file_names_match_what_bronze_accepts():
@@ -155,6 +156,7 @@ def test_item_folders_match_their_platform_files():
         ("nb_bronze", "Notebook"),
         ("nb_staged", "Notebook"),
         ("nb_fetch_api", "Notebook"),
+        ("nb_pit", "Notebook"),
         ("pl_merx_ingest", "DataPipeline"),
     }
 
@@ -166,7 +168,7 @@ def _notebook(name: str) -> str:
     return (WORKSPACE_DIR / f"{name}.Notebook" / "notebook-content.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged", "nb_fetch_api"])
+@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged", "nb_fetch_api", "nb_pit"])
 def test_notebooks_are_python_in_fabric_format(name):
     source = _notebook(name)
     assert source.startswith("# Fabric notebook source")
@@ -295,3 +297,43 @@ def test_package_imports_on_the_spark_runtimes_python():
                         if isinstance(name, ast.Name) and defined_at.get(name.id, -1) >= i:
                             problems.append(f"{path.name}:{sub.lineno} names {name.id}")
     assert problems == []
+
+
+def test_expected_pit_is_merx_own_replay_with_unreadable_files_left_out(tmp_path, contracts):
+    """The parity answer for silver.pit is computed by `merx.engine.pit.replay` from the
+    raw files, so a torn file is left out exactly as the main system now leaves it out."""
+    import pyarrow.parquet as pq
+
+    from merx.store.raw import RawZone
+
+    api = next(c for c in contracts if c.id == "eia_api_wti_spot")
+
+    def page(rows, total):
+        data = [{"period": d, "series": "RWTC", "value": v, "units": "$/BBL"} for d, v in rows]
+        return {"response": {"total": str(total), "dateFormat": "YYYY-MM-DD", "data": data}}
+
+    zone = RawZone(tmp_path)
+    for day, pages in (
+        (3, [page([("2026-11-02", "60")], 1)]),
+        (4, [page([("2026-11-02", "60")], 1), page([("2026-11-03", "61")], 2)]),  # torn
+        (5, [page([("2026-11-02", "60.5"), ("2026-11-03", "61")], 2)]),
+    ):
+        zone.land(
+            dataset_id=api.id,
+            provider="eia",
+            url=api.source.url,
+            content=json.dumps({"pages": pages}).encode(),
+            http_status=200,
+            headers={},
+            fetched_at_utc=datetime(2026, 11, day, 12),
+        )
+    out = tmp_path / "pit.parquet"
+    rows, unreadable = bundle.expected_pit(tmp_path, [api], out)
+    table = pq.read_table(out).to_pylist()
+    assert (rows, unreadable) == (3, 1)
+    assert [(r["valid_date"].isoformat(), r["value"], r["ended_by"]) for r in table] == [
+        ("2026-11-02", 60.0, "revised"),
+        ("2026-11-02", 60.5, None),
+        ("2026-11-03", 61.0, None),
+    ]
+    assert set(table[0]) == {"dataset_id", *bundle.PIT_COLUMNS}

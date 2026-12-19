@@ -1093,3 +1093,17 @@ vault.
 **Verified live.** Predicted 2 files, 0 parse failures and parity 24 match / 12 newer /
 0 mismatch; all three held. The carbon intensity file differed from the main system's
 copy of a day earlier in 75 values, all outturns: 47 filled in, 28 revised by 1 gCO2/kWh.
+
+## Point-in-time history on Fabric (2026-12-19)
+
+`nb_pit` builds `silver.pit`, every version of every value with when it was known, from
+`bronze.observations` using window functions instead of the main system's per-file loop
+(D-039). The pipeline runs it after bronze, beside staging. `upload-raw` now also uploads
+the expected answer, computed by merx's own `pit.replay` over the same raw files, and
+`parity` reports both silver tables.
+
+**Verified live.** Predicted 36/36 and 287,508 versions; got exactly that on the first
+run, including the carbon intensity dataset's 9,983 revisions (5,852 half-hours revised
+at least once, forecasts and outturns about equally) and the EIA API datasets that the
+main system's own tables have not caught up with yet. The whole pipeline (31 copies, the
+API fetch, bronze, staging, history) ran green end to end.
