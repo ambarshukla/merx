@@ -52,17 +52,40 @@ def test_every_whole_file_contract_is_fetched_once(contracts):
 
 
 def test_every_contract_has_a_route_into_fabric(contracts):
-    """A new format must be given a route (or a stated reason it has none), not dropped."""
+    """A new format must be given a route, not dropped: `fetched_by` raises for one."""
     routes = {c.id: fetched_by(c) for c in contracts}
-    tally = {r: sum(v == r for v in routes.values()) for r in ("copy", "notebook", "not yet")}
-    assert tally == {"copy": 31, "notebook": 2, "not yet": 3}
+    tally = {r: sum(v == r for v in routes.values()) for r in ("copy", "notebook")}
+    assert tally == {"copy": 31, "notebook": 5}
 
 
 def test_the_fetch_notebook_lands_files_bronze_accepts():
     source = _notebook("nb_fetch_api")
     assert 'Z__fabric.bin"' in source
-    assert "raw/{contract.source.provider}/{contract.id}/{partition}/{name}" in source
+    assert 'f"raw/{source.provider}/{contract.id}" + (f"/{partition}" if partition else "")' in (
+        source
+    )
     assert "CHUNKED_FETCH" in source
+
+
+def test_the_fetch_notebook_reads_keys_from_the_vault_only(contracts):
+    """The key comes from the vault, never from the environment or a literal, and every
+    format that needs one is fetched with it."""
+    source = _notebook("nb_fetch_api")
+    assert "notebookutils.credentials.getSecret(vault" in source
+    assert "os.environ" not in source
+    assert "scrub(" in source
+    needs_key = {c.source.format for c in contracts if c.source.api_key_env}
+    assert needs_key == {"eia_api_v2"}
+    assert 'API_KEY_FORMATS = {"eia_api_v2"}' in source
+
+
+def test_settings_name_the_vault_and_secrets_but_hold_no_value(contracts):
+    settings = bundle.settings(contracts, "kv-example")
+    assert settings == {
+        "key_vault_url": "https://kv-example.vault.azure.net/",
+        "secrets": {"EIA_API_KEY": "eia-api-key"},
+    }
+    assert bundle.settings(contracts, None)["key_vault_url"] is None
 
 
 def test_every_fetched_host_has_a_pipeline_loop(contracts):

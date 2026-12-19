@@ -11,7 +11,7 @@
 
 # MARKDOWN ********************
 
-# # Fetch the sources a Copy activity cannot: the date-range APIs
+# # Fetch the sources a Copy activity cannot: the date-range APIs and the EIA API
 #
 # Elexon (GB power prices) and the carbon intensity API each cap the date range one
 # call may ask for, a week and about a month, while merx keeps one raw file per
@@ -26,14 +26,19 @@
 # bronze already accepts as a direct download. Nothing is parsed here: bronze parses
 # and quarantines, exactly as for every other file.
 #
-# The EIA API is not fetched yet: it needs a key, and a key belongs in a vault rather
-# than in a notebook.
+# The EIA API needs a key in its query string. The key lives in a key vault and is read
+# here at run time, as the user the notebook runs as (D-040): never in the notebook, the
+# pipeline or the lakehouse. `settings.json`, uploaded beside the code, names the vault
+# and the secret; the fetch itself is merx's own, which removes the key the API echoes
+# back before anything is landed, and an error message is scrubbed of it before it is
+# printed. Its raw files are not partitioned: each fetch is the whole series.
 #
 # A source that fails does not stop the others; the notebook fails at the end, after
 # landing what it could, and names each failure.
 
 # CELL ********************
 
+import json
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -49,11 +54,13 @@ notebookutils.fs.cp(f"{ROOT}/Files/code", f"file:{LOCAL_CODE}", True)
 sys.path.insert(0, f"{LOCAL_CODE}/merx.zip")
 
 from merx.contracts import load_contract
-from merx.sources import http
+from merx.sources import eia_api, http
 from merx.sources.partitions import CHUNKED_FETCH, fetch_range, monthly_partition_at
 
+API_KEY_FORMATS = {"eia_api_v2"}
+SETTINGS = json.loads(Path(LOCAL_CODE, "settings.json").read_text())
 CONTRACTS = [load_contract(p) for p in sorted(Path(LOCAL_CODE, "contracts").glob("*.yaml"))]
-TO_FETCH = [c for c in CONTRACTS if c.source.format in CHUNKED_FETCH]
+TO_FETCH = [c for c in CONTRACTS if c.source.format in CHUNKED_FETCH | API_KEY_FORMATS]
 print(f"{len(TO_FETCH)} of {len(CONTRACTS)} contracts are fetched here")
 
 # METADATA ********************
@@ -69,21 +76,52 @@ STAGING = Path("/tmp/merx_fetch")
 shutil.rmtree(STAGING, ignore_errors=True)
 STAGING.mkdir()
 
+KEYS = {}  # environment variable name -> key, read once per run
+
+
+def api_key(contract):
+    """The contract's key, from the key vault, as the user this notebook runs as."""
+    env = contract.source.api_key_env
+    if env not in KEYS:
+        vault = SETTINGS["key_vault_url"]
+        if not vault:
+            raise RuntimeError("no key vault in settings.json: set it, then upload the code")
+        KEYS[env] = notebookutils.credentials.getSecret(vault, SETTINGS["secrets"][env])
+    return KEYS[env]
+
+
+def scrub(text):
+    for key in KEYS.values():
+        text = text.replace(key, "***")
+    return text
+
+
+def get(url):
+    return http.fetch(url).content
+
+
 landed, failed = [], []
 for contract in TO_FETCH:
     now = datetime.now(UTC)
-    partition = monthly_partition_at(contract, now)
+    source = contract.source
+    partition = monthly_partition_at(contract, now) if source.partitions else None
     try:
-        content = fetch_range(contract, lambda url: http.fetch(url).content, partition)
+        if source.format in API_KEY_FORMATS:
+            content = eia_api.fetch_all(
+                get, source.url, source.series_key, contract.frequency, api_key(contract)
+            )
+        else:
+            content = fetch_range(contract, get, partition)
     except Exception as e:  # one unreachable source must not stop the others
-        failed.append(f"{contract.id} {partition}: {type(e).__name__}: {e}")
+        failed.append(scrub(f"{contract.id} {partition or ''}: {type(e).__name__}: {e}"))
         continue
     # The fetch time names the file, as in the raw zone: when the bytes arrived.
     fetched = datetime.now(UTC)
     name = f"{fetched:%Y%m%dT%H%M%S%f}Z__fabric.bin"
     local = STAGING / f"{contract.id}.bin"
     local.write_bytes(content)
-    remote = f"raw/{contract.source.provider}/{contract.id}/{partition}/{name}"
+    folder = f"raw/{source.provider}/{contract.id}" + (f"/{partition}" if partition else "")
+    remote = f"{folder}/{name}"
     notebookutils.fs.cp(f"file:{local}", f"{ROOT}/Files/{remote}")
     landed.append((remote, len(content)))
 
