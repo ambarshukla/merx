@@ -1141,3 +1141,37 @@ run on whatever did land. When the fetch succeeds its `Fail` activity is skipped
 skipped last activity does not fail a run. A test asserts every fetch has one and that
 nothing depends on them.
 
+## D-042: Checks and the publish gate on Fabric run merx's own code, in DuckDB, from an environment (2026-12-20)
+
+**Context.** The main system's nine check types are SQL run in DuckDB against
+`staged."<id>"`, with `no_withdrawals` also reading `pit."<id>"` and the accepted
+withdrawals; the gate is a pure function of the contract's tier and the results. Fabric's
+Spark runtime has no DuckDB.
+
+**Options.** (a) Write the checks again in Spark SQL: two copies of every rule, which
+drift. (b) Install DuckDB in the workspace through a Fabric environment and run merx's
+own checks on the driver. (c) Keep the checks on the main system only.
+
+**Decision: (b).** `env_merx` (a Fabric environment) installs `duckdb` at the version
+merx pins; `nb_checks` runs in it. `merx.engine.assess` is the shared piece: it lays out
+three long tables (staged rows, history, accepted withdrawals) as the main system's
+database holds them, then runs `run_check` and `decide` for each contract, recording
+nothing. `nb_checks` reads `silver.staged` and `silver.pit` into it, appends every result
+to `gold.check_results` and every decision to `gold.publications`, and replaces each
+publishable dataset's rows in `gold.published`; a blocked dataset keeps its previous
+publication, as on the main system. The data is small (under 300,000 rows), so one
+machine is enough. The deployer publishes an environment only when its files change,
+since publishing takes minutes. `pyproject.toml` pins DuckDB exactly (`==`, not `>=`),
+and a test keeps the environment's pin equal to it: with a floor only, the server and CI
+had quietly moved to a newer DuckDB than the environment installed.
+
+**Parity.** `upload-raw` runs the same function over the exports it uploads (staged rows,
+history, accepted withdrawals) on that day and uploads the answer; `nb_checks` runs it
+again over the same files on Fabric and compares every check's result and wording, and
+each dataset's gate status.
+
+**Verified live, prediction first.** Predicted checks parity 36/36, and on Fabric's own
+silver tables the main system's gate: 31 pass, 2 warn (WTI futures stale, GB power
+missing half-hours on 4 days), 3 blocked (WTI, Brent and Henry Hub spot, 744, 894 and
+1,776 withdrawn prices). Result: as predicted, 204 check results, 33 datasets published.
+

@@ -9,8 +9,9 @@ refuses every call that touches data, and starting it is a decision about money,
 this tool only reports its state.
 
 A first run, in order: `login`, `setup`, `upload-code`, `upload-raw <data dir>`,
-`deploy`, `run nb_bronze`, `run nb_staged`, `parity`; after that `run pl_merx_ingest`
-fetches today's files and rebuilds bronze and silver in one go.
+`deploy`, `run nb_bronze`, `run nb_staged`, `run nb_pit`, `run nb_checks`, `parity`;
+after that `run pl_merx_ingest` fetches today's files and rebuilds bronze, silver and
+gold in one go.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 from merx.config import load_dotenv
@@ -142,6 +144,23 @@ def cmd_upload_raw(args: argparse.Namespace) -> int:
         rows, unreadable = bundle.expected_pit(data_dir, load_contracts(load_reference()), out)
         lake.upload(out, bundle.EXPECTED_PIT_PATH)
         print(f"expected history versions: {rows:,} ({unreadable} unreadable files left out)")
+        staged_file, history_file = Path(tmp) / "expected_staged.parquet", out
+        accepted_file = Path(tmp) / "accepted_withdrawals.parquet"
+        rows = bundle.accepted_withdrawals(database, accepted_file)
+        lake.upload(accepted_file, bundle.ACCEPTED_PATH)
+        print(f"accepted withdrawals: {rows:,}")
+        out = Path(tmp) / "expected_checks.parquet"
+        as_of = datetime.now(UTC).date()
+        tally = bundle.expected_checks(
+            load_contracts(load_reference()),
+            staged_file,
+            history_file,
+            accepted_file,
+            out,
+            as_of,
+        )
+        lake.upload(out, bundle.EXPECTED_CHECKS_PATH)
+        print(f"expected gate on {as_of}: {tally}")
 
     todo = plan_upload(data_dir / "raw", "Files/raw", lake.list_files("Files/raw"))
     total = sum(local.stat().st_size for local, _ in todo)
@@ -201,6 +220,7 @@ def cmd_parity(args: argparse.Namespace) -> int:
     for title, path in (
         ("silver.staged", "Files/meta/parity.json"),
         ("silver.pit", "Files/meta/pit_parity.json"),
+        ("checks and gate", "Files/meta/checks_parity.json"),
     ):
         if path not in lake.list_files(path.rsplit("/", 1)[0]):
             print(f"{title}: no parity result yet ({path})")

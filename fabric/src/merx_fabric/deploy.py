@@ -14,7 +14,13 @@ therefore say `{{workspace.id}}`, `{{Lakehouse:lh_merx}}`, `{{Notebook:nb_bronze
 `{{Sources:<host>}}` (the contracts fetched from that host, as an escaped JSON array
 for a pipeline parameter's default), and the deployer substitutes the target's values.
 A reference that does not resolve stops the deploy. Items deploy lakehouses first,
-then notebooks, then pipelines, so every id a pipeline names already exists.
+then environments, then notebooks, then pipelines, so every id an item names already
+exists.
+
+**Environments (D-042)** hold the Python libraries notebooks need beyond the runtime. A
+changed definition only takes effect once published, which installs the libraries and
+takes minutes, so an environment is updated and published only when its files differ
+from what the workspace holds.
 """
 
 from __future__ import annotations
@@ -31,7 +37,7 @@ from merx_fabric.api import FabricClient
 WORKSPACE_DIR = Path(__file__).resolve().parents[2] / "workspace"
 
 #: Deploy order by item type; anything not listed goes last.
-DEPLOY_ORDER = {"Lakehouse": 0, "Notebook": 1, "DataPipeline": 2}
+DEPLOY_ORDER = {"Lakehouse": 0, "Environment": 1, "Notebook": 2, "DataPipeline": 3}
 
 #: Definition files whose `{{...}}` references are resolved.
 TEXT_WITH_REFERENCES = {".json", ".py"}
@@ -139,9 +145,33 @@ def deploy(
     for folder in sorted(item_folders(root), key=lambda f: DEPLOY_ORDER.get(f.type, 99)):
         if folder.type == "Lakehouse":
             item_id = client.ensure_lakehouse(workspace_id, folder.display_name)
+        elif folder.type == "Environment":
+            item_id = _deploy_environment(client, workspace_id, folder, lookup)
         else:
             item_id = client.upsert_item(
                 workspace_id, folder.display_name, folder.type, folder.parts(lookup)
             )
         deployed[f"{folder.display_name}.{folder.type}"] = item_id
     return deployed
+
+
+def environment_changed(wanted: list[dict[str, str]], current: dict[str, bytes]) -> bool:
+    """Whether an environment's library or settings files differ from the workspace's.
+    `.platform` is left out: the workspace rewrites its logical id."""
+    mine = {p["path"]: base64.b64decode(p["payload"]) for p in wanted if p["path"] != ".platform"}
+    theirs = {path: data for path, data in current.items() if path != ".platform"}
+    return mine != theirs
+
+
+def _deploy_environment(
+    client: FabricClient, workspace_id: str, folder: ItemFolder, lookup: Lookup
+) -> str:
+    parts = folder.parts(lookup)
+    existing = client.find_item(workspace_id, folder.display_name, "Environment")
+    if existing and not environment_changed(
+        parts, client.item_definition(workspace_id, existing.id)
+    ):
+        return existing.id
+    item_id = client.upsert_item(workspace_id, folder.display_name, folder.type, parts)
+    client.publish_environment(workspace_id, item_id)
+    return item_id

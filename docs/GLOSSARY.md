@@ -17,7 +17,7 @@ uses them.
 | **Benchmarking revision** | A release that rewrites years of past values at once, because the publisher has replaced its own estimates with the figures states or companies finally reported. EIA's monthly production series do this roughly once a year; a routine monthly release changes only the last two months. |
 | **Bitemporal** | Storing two times per fact: when it applied (valid time) and when we learned it (knowledge time). |
 | **Blocking check** | An asset check whose failure stops anything downstream in the same run. Here: error-severity checks on tier 1 datasets. |
-| **Bronze / silver (medallion)** | Layer names for a lakehouse. Bronze holds data as parsed from the raw files, every version kept; silver holds the current, cleaned view built from it. |
+| **Bronze / silver / gold (medallion)** | Layer names for a lakehouse. Bronze holds data as parsed from the raw files, every version kept; silver holds the current, cleaned view built from it; gold holds what is fit to hand to users, here the published datasets with their check results. |
 | **Build (staged build)** | One rebuild of a staged table, identified by a fingerprint of the raw files it came from. Check results and publications refer to it. |
 | **Break (reconciliation)** | A disagreement between two channels for the same value: different values, or a date only one of them has. |
 | **Brent** | The main international crude oil price benchmark, originally for oil from the North Sea. |
@@ -40,6 +40,7 @@ uses them.
 | **Deploy key** | A key that grants a machine, rather than a person, access to one system for one purpose. Here it can start a deploy and nothing else. |
 | **DuckDB** | An analytical SQL database that runs inside the program using it and stores everything in one file. Allows one writing process per file. |
 | **EIA (U.S. Energy Information Administration)** | The statistics agency of the US Department of Energy. Publishes energy prices, stocks and production data. |
+| **Environment (Fabric)** | A workspace item listing the Python libraries and Spark settings a notebook runs with. Its changes take effect once published, which installs the libraries. |
 | **Exception** | A failing check turned into a work item: owner, when it opened and closed, how often it was seen, and its root cause. |
 | **Executor (Spark)** | A worker process that runs part of a Spark job. Here each executor task parses one raw file. |
 | **Fabric capacity** | The pool of compute a Fabric workspace runs on, billed while it runs. Paused, it costs nothing and nothing in its workspaces can run. |

@@ -7,7 +7,9 @@ license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
     "dagster>=1.13,<1.14",
-    "duckdb>=1.5",
+    # Pinned exactly: the Fabric environment env_merx installs the same version, so the
+    # checks give the same answers in both places (D-042).
+    "duckdb==2.0.1",
     "pyarrow>=26",
     "pydantic>=2.14",
     "pyyaml>=6",

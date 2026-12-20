@@ -20,6 +20,7 @@ reason about than one that returns early.
 
 from __future__ import annotations
 
+import base64
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -255,6 +256,30 @@ class FabricClient:
                 raise FabricError(f"{item_type} {display_name!r} not found after creation")
             return found.id
         return created["id"]
+
+    def item_definition(self, workspace_id: str, item_id: str) -> dict[str, bytes]:
+        """An item's current definition: part path -> bytes."""
+        result = self._post_lro(f"/workspaces/{workspace_id}/items/{item_id}/getDefinition")
+        parts = (result or {}).get("definition", {}).get("parts", [])
+        return {p["path"]: base64.b64decode(p["payload"]) for p in parts}
+
+    def publish_environment(
+        self, workspace_id: str, environment_id: str, poll_seconds: float = 20
+    ) -> str:
+        """Publish an environment's staged libraries and settings; block until done.
+
+        Publishing installs the libraries into a new environment version, which takes
+        minutes; sessions started before it finishes keep the previous version."""
+        path = f"/workspaces/{workspace_id}/environments/{environment_id}"
+        self._request("POST", f"{path}/staging/publish")
+        while True:
+            self._sleep(poll_seconds)
+            state = self.get(path)["properties"]["publishDetails"]["state"]
+            if state.lower() not in {"running", "waiting", "inprogress"}:
+                break
+        if state.lower() != "success":
+            raise FabricError(f"environment publish ended {state}")
+        return state
 
     def run_job(
         self,
