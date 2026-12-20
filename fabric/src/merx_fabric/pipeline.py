@@ -2,12 +2,12 @@
 
 Three hosts, three loops that differ only in their connection and their list of files, a
 notebook that fetches the date-range APIs and the EIA API (D-038, D-040), then bronze,
-and after it staging and the point-in-time history side by side (D-039). Writing that
-out by hand would be three copies of one Copy activity drifting apart, so the JSON is
-built here and written to
+and after it staging and the point-in-time history side by side (D-039), then the checks
+and the publish gate (D-042). Writing that out by hand would be three copies of one Copy
+activity drifting apart, so the JSON is built here and written to
 `fabric/workspace/pl_merx_ingest.DataPipeline/pipeline-content.json`, where a test keeps
-the file and this function in step. Ids are still
-`{{...}}` references, resolved per workspace at deploy time (D-035).
+the file and this function in step. Ids are still `{{...}}` references, resolved per
+workspace at deploy time (D-035).
 
 Each file lands as `<folder>/<fetched_at>Z__fabric<suffix>`, the raw zone's naming
 with `fabric` where the main system puts a checksum prefix (bronze computes the real
@@ -165,7 +165,8 @@ def definition() -> dict:
                 "Fetch every whole-file source into Files/raw (one loop per host, the "
                 "file lists generated from the contracts) and the date-range APIs "
                 "and the EIA API (nb_fetch_api), then parse new raw files into bronze and "
-                "rebuild silver.staged and silver.pit. Bronze runs once every fetch has "
+                "rebuild silver.staged and silver.pit, then run every contract's checks and the "
+                "publish gate into gold. Bronze runs once every fetch has "
                 "finished, even if one failed, so one unreachable host does not hold "
                 "back the others; a fail_ activity per fetch still fails the run."
             ),
@@ -176,6 +177,8 @@ def definition() -> dict:
                 _notebook("nb_bronze", fetches, "Completed"),
                 _notebook("nb_staged", ["nb_bronze"], "Succeeded"),
                 _notebook("nb_pit", ["nb_bronze"], "Succeeded"),
+                # The checks read both silver tables: no_withdrawals compares with history.
+                _notebook("nb_checks", ["nb_staged", "nb_pit"], "Succeeded"),
                 *(_fail_if_failed(name) for name in fetches),
             ],
             "parameters": {

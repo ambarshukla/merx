@@ -1,0 +1,5 @@
+# Installed from PyPI into every session that uses this environment (D-042).
+# duckdb runs merx's own checks on the driver; keep it at the version merx pins.
+dependencies:
+  - pip:
+      - duckdb==1.5.6

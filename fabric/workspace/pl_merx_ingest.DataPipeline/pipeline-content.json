@@ -1,6 +1,6 @@
 {
   "properties": {
-    "description": "Fetch every whole-file source into Files/raw (one loop per host, the file lists generated from the contracts) and the date-range APIs and the EIA API (nb_fetch_api), then parse new raw files into bronze and rebuild silver.staged and silver.pit. Bronze runs once every fetch has finished, even if one failed, so one unreachable host does not hold back the others; a fail_ activity per fetch still fails the run.",
+    "description": "Fetch every whole-file source into Files/raw (one loop per host, the file lists generated from the contracts) and the date-range APIs and the EIA API (nb_fetch_api), then parse new raw files into bronze and rebuild silver.staged and silver.pit, then run every contract's checks and the publish gate into gold. Bronze runs once every fetch has finished, even if one failed, so one unreachable host does not hold back the others; a fail_ activity per fetch still fails the run.",
     "activities": [
       {
         "name": "fetch_eia",
@@ -378,6 +378,35 @@
         },
         "typeProperties": {
           "notebookId": "{{Notebook:nb_pit}}",
+          "workspaceId": "{{workspace.id}}"
+        }
+      },
+      {
+        "name": "nb_checks",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_staged",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          },
+          {
+            "activity": "nb_pit",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "0.02:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 60,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "{{Notebook:nb_checks}}",
           "workspaceId": "{{workspace.id}}"
         }
       },

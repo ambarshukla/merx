@@ -26,6 +26,12 @@ And one export computed rather than copied: the point-in-time history of every d
 replayed by `merx.engine.pit` from the same raw files (D-039). Computed, because the
 main system's own `pit` tables can lag its raw zone (D-037); what Fabric must match is
 what merx's replay makes of these files.
+
+And, from those two exports, the checks and the gate (D-042): every contract's checks run
+with `merx.engine.assess` over the expected staged rows and history, on a stated day, so
+`nb_checks` can run the same code over the same files on Fabric and compare answers. The
+main system's accepted withdrawals go up with them: they are decisions people made, and
+the `no_withdrawals` check reads them.
 """
 
 from __future__ import annotations
@@ -34,13 +40,16 @@ import io
 import json
 import zipfile
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from merx.config import CONTRACTS_DIR, REFERENCE_DIR, REPO_ROOT
 from merx.contracts import Contract
+from merx.engine import assess
 from merx_fabric.onelake import OneLake
 
 CODE_DIR = "Files/code"
@@ -48,6 +57,8 @@ SETTINGS_PATH = f"{CODE_DIR}/settings.json"
 MANIFEST_PATH = "Files/meta/raw_manifest.jsonl"
 EXPECTED_STAGED_PATH = "Files/meta/expected_staged.parquet"
 EXPECTED_PIT_PATH = "Files/meta/expected_pit.parquet"
+EXPECTED_CHECKS_PATH = "Files/meta/expected_checks.parquet"
+ACCEPTED_PATH = "Files/meta/accepted_withdrawals.parquet"
 
 
 def code_zip(package_dir: Path = REPO_ROOT / "src" / "merx") -> bytes:
@@ -160,9 +171,6 @@ PIT_COLUMNS = (
 def expected_pit(data_dir: Path, contracts: list, out: Path) -> tuple[int, int]:
     """Replay every contract's raw files with merx's own `pit.replay` and write all the
     versions to one Parquet file. Returns (rows, files left out as unreadable)."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
     from merx.engine import pit
     from merx.store.raw import RawZone
 
@@ -190,3 +198,72 @@ def expected_pit(data_dir: Path, contracts: list, out: Path) -> tuple[int, int]:
     table = pa.table({name: pa.array(values, types[name]) for name, values in columns.items()})
     pq.write_table(table, out)
     return table.num_rows, len(unreadable)
+
+
+def accepted_withdrawals(database: Path, out: Path) -> int:
+    """`ops.accepted_withdrawals` as Parquet (possibly empty); returns its rows."""
+    con = duckdb.connect(str(database), read_only=True)
+    try:
+        withdrawals_table = con.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'ops' AND table_name = 'accepted_withdrawals'"
+        ).fetchone()[0]
+        source = (
+            "SELECT dataset_id, measure, valid_date, CAST(period AS INTEGER) AS period, "
+            "reason, accepted_at_utc FROM ops.accepted_withdrawals"
+            if withdrawals_table
+            else "SELECT NULL::VARCHAR AS dataset_id, NULL::VARCHAR AS measure, "
+            "NULL::DATE AS valid_date, NULL::INTEGER AS period, NULL::VARCHAR AS reason, "
+            "NULL::TIMESTAMP AS accepted_at_utc WHERE false"
+        )
+        con.execute(f"COPY ({source}) TO '{out.as_posix()}' (FORMAT parquet)")
+        return con.execute(f"SELECT count(*) FROM '{out.as_posix()}'").fetchone()[0]
+    finally:
+        con.close()
+
+
+def expected_checks(
+    contracts: list[Contract],
+    staged: Path,
+    history: Path,
+    accepted: Path,
+    out: Path,
+    as_of: date,
+) -> dict[str, int]:
+    """Every contract's checks and gate decision over the expected exports, on `as_of`,
+    written to `out`; returns the tally of gate statuses."""
+    con = duckdb.connect()
+    try:
+        assess.load_tables(
+            con,
+            contracts,
+            pq.read_table(staged),
+            pq.read_table(history),
+            pq.read_table(accepted),
+        )
+        columns: dict[str, list] = {
+            "dataset_id": [],
+            "check_name": [],
+            "severity": [],
+            "passed": [],
+            "description": [],
+            "gate_status": [],
+        }
+        tally: dict[str, int] = {}
+        for contract in sorted(contracts, key=lambda c: c.id):
+            rows, decision = assess.assess(con, contract, as_of)
+            tally[decision.status] = tally.get(decision.status, 0) + 1
+            for row in rows:
+                columns["dataset_id"].append(row.dataset_id)
+                columns["check_name"].append(row.check_name)
+                columns["severity"].append(row.severity)
+                columns["passed"].append(row.passed)
+                columns["description"].append(row.description)
+                columns["gate_status"].append(decision.status)
+    finally:
+        con.close()
+    table = pa.table(columns).append_column(
+        "as_of", pa.array([as_of] * len(columns["dataset_id"]), pa.date32())
+    )
+    pq.write_table(table, out)
+    return tally

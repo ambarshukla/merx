@@ -1131,3 +1131,20 @@ EIA files are **byte-identical** to the main system's files from the day before 
 SHA-256), and contain neither the key nor the `api_key` field the API echoes back.
 Elexon gained 142 half-hours over the main system's snapshot, carbon intensity revised 98.
 
+## 2026-12-20: checks and the publish gate on Fabric (gold)
+
+**Built.** A Fabric environment `env_merx` that installs DuckDB, and `nb_checks`, which runs
+merx's own checks and gate (`merx.engine.assess`, new and shared with the main system's
+code) over `silver.staged` and `silver.pit` into `gold.check_results`,
+`gold.publications` and `gold.published` (D-042). The pipeline runs it after staged and
+pit. The deployer now deploys environments, publishing one only when its files change.
+
+**Checked on the main system's data first.** Run locally over the box snapshot's exports,
+the shared function reproduced the box's own latest gate exactly: 31 pass, 2 warn, 3
+blocked, the same datasets for the same reasons.
+
+**Live, predictions first.** Environment publish took about 8 minutes. Checks parity 36/36
+(every check's result and wording, and every gate status, equal to the same code on the
+same exports locally). On Fabric's own silver tables: 31 pass / 2 warn / 3 blocked as
+predicted, 204 check results, 33 datasets in `gold.published`.
+

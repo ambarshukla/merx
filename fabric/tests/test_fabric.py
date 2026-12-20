@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import io
 import json
 import subprocess
@@ -152,6 +153,7 @@ def test_bronze_waits_for_every_loop_even_a_failed_one():
     assert all(d["dependencyConditions"] == ["Completed"] for d in waits)
     assert activities["nb_staged"]["dependsOn"][0]["activity"] == "nb_bronze"
     assert activities["nb_pit"]["dependsOn"][0]["activity"] == "nb_bronze"
+    assert {d["activity"] for d in activities["nb_checks"]["dependsOn"]} == {"nb_staged", "nb_pit"}
 
 
 def test_a_failed_fetch_fails_the_run_even_though_bronze_runs():
@@ -211,6 +213,8 @@ def test_item_folders_match_their_platform_files():
         ("nb_staged", "Notebook"),
         ("nb_fetch_api", "Notebook"),
         ("nb_pit", "Notebook"),
+        ("nb_checks", "Notebook"),
+        ("env_merx", "Environment"),
         ("pl_merx_ingest", "DataPipeline"),
     }
 
@@ -222,7 +226,7 @@ def _notebook(name: str) -> str:
     return (WORKSPACE_DIR / f"{name}.Notebook" / "notebook-content.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged", "nb_fetch_api", "nb_pit"])
+@pytest.mark.parametrize("name", ["nb_bronze", "nb_staged", "nb_fetch_api", "nb_pit", "nb_checks"])
 def test_notebooks_are_python_in_fabric_format(name):
     source = _notebook(name)
     assert source.startswith("# Fabric notebook source")
@@ -391,3 +395,87 @@ def test_expected_pit_is_merx_own_replay_with_unreadable_files_left_out(tmp_path
         ("2026-11-03", 61.0, None),
     ]
     assert set(table[0]) == {"dataset_id", *bundle.PIT_COLUMNS}
+
+
+# ------------------------------------------------------------ checks and gate
+
+
+def test_the_environment_pins_the_duckdb_merx_runs():
+    import duckdb
+
+    folder = WORKSPACE_DIR / "env_merx.Environment"
+    libraries = (folder / "Libraries" / "PublicLibraries" / "environment.yml").read_text()
+    assert f"duckdb=={duckdb.__version__}" in libraries
+
+
+def test_the_checks_notebook_runs_in_the_environment():
+    source = _notebook("nb_checks")
+    assert '"environmentId": "{{Environment:env_merx}}"' in source
+    assert "from merx.engine.assess import" in source
+
+
+def test_an_environment_is_published_only_when_its_files_change():
+    from merx_fabric.deploy import environment_changed
+
+    folder = next(f for f in item_folders() if f.type == "Environment")
+    parts = folder.parts()
+    current = {p["path"]: base64.b64decode(p["payload"]) for p in parts}
+    current[".platform"] = b"rewritten by the workspace"
+    assert not environment_changed(parts, current)
+    current["Libraries/PublicLibraries/environment.yml"] = b"dependencies: []"
+    assert environment_changed(parts, current)
+
+
+def _checks_fixture(tmp_path):
+    """A tier-1 dataset that lost a value its history knew, and a tier-3 one with a
+    value out of range: blocked and warn."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    staged = pa.table(
+        {
+            "dataset_id": ["eia_wti_spot", "worldbank_gold_price"],
+            "measure": ["price", "price"],
+            "valid_date": pa.array([date(2026, 12, 17), date(2026, 11, 1)], pa.date32()),
+            "period": pa.array([0, 0], pa.int32()),
+            "value": [70.0, 99999.0],
+        }
+    )
+    history = pa.table(
+        {
+            "dataset_id": ["eia_wti_spot", "eia_wti_spot"],
+            "measure": ["price", "price"],
+            "valid_date": pa.array([date(2026, 12, 16), date(2026, 12, 17)], pa.date32()),
+            "period": pa.array([0, 0], pa.int32()),
+            "valid_time_utc": pa.array([None, None], pa.timestamp("us")),
+            "value": [69.0, 70.0],
+            "known_from_utc": pa.array([datetime(2026, 12, 17), datetime(2026, 12, 18)]),
+            "known_to_utc": pa.array([datetime(2026, 12, 18), None], pa.timestamp("us")),
+        }
+    )
+    paths = {name: tmp_path / f"{name}.parquet" for name in ("staged", "history")}
+    pq.write_table(staged, paths["staged"])
+    pq.write_table(history, paths["history"])
+    db = tmp_path / "box.duckdb"
+    duckdb.connect(str(db)).close()
+    paths["accepted"] = tmp_path / "accepted.parquet"
+    assert bundle.accepted_withdrawals(db, paths["accepted"]) == 0
+    return paths
+
+
+def test_expected_checks_reproduce_the_gate(tmp_path, contracts):
+    paths = _checks_fixture(tmp_path)
+    chosen = [c for c in contracts if c.id in {"eia_wti_spot", "worldbank_gold_price"}]
+    out = tmp_path / "checks.parquet"
+    tally = bundle.expected_checks(
+        chosen, paths["staged"], paths["history"], paths["accepted"], out, date(2026, 12, 18)
+    )
+    assert tally == {"blocked": 1, "warn": 1}
+    import pyarrow.parquet as pq
+
+    rows = {(r["dataset_id"], r["check_name"]): r for r in pq.read_table(out).to_pylist()}
+    withdrawn = rows[("eia_wti_spot", "no_withdrawals")]
+    assert (withdrawn["passed"], withdrawn["gate_status"]) == (False, "blocked")
+    assert withdrawn["description"] == "1 previously known values missing from this build"
+    assert rows[("worldbank_gold_price", "range_value")]["passed"] is False
+    assert {r["as_of"] for r in rows.values()} == {date(2026, 12, 18)}

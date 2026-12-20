@@ -1,0 +1,12 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Environment",
+    "displayName": "env_merx",
+    "description": "Python libraries the merx notebooks need beyond the runtime (duckdb)."
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "c7b174f4-bfdf-4141-a600-6327ad307512"
+  }
+}
