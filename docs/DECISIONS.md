@@ -1092,3 +1092,52 @@ compares the two with `exceptAll` both ways.
 row for row. Result: as predicted, on the first run. The notebook takes about six minutes
 on the smallest capacity, most of it building the history twice; making it incremental
 is left until it matters.
+
+## D-040: The EIA API key reaches Fabric from a key vault, read as the user at run time (2026-12-19)
+
+**Context.** Three datasets come from EIA's API, which wants a key in the query string.
+On the main system the key is an environment variable on the server (`api_key_env` in the
+contract), and merx removes the copy the API echoes back before landing a file, so no key
+is ever stored. Fabric has no server environment: whatever the fetch notebook needs must
+come from somewhere in the workspace or be handed to it.
+
+**Options.** (a) Put the key in the notebook or a pipeline parameter: stored in the
+item's definition and its run history, readable by anyone with access to the workspace.
+(b) A file in the lakehouse: the same problem, in OneLake. (c) An Azure key vault holding
+the key, read by the notebook at run time with `notebookutils.credentials.getSecret`.
+
+**Decision: (c).** A Standard key vault with role-based access; the key is put in it by
+hand, once, so it never passes through this repository or its tools. The notebook reads
+it as the identity it runs as (the user, for an interactive or pipeline run), so access
+is granted on the vault and nowhere else. `upload-code` writes `settings.json` beside the
+code: the vault's address (from `MERX_FABRIC_KEY_VAULT`, so it is not in the repository)
+and, for each `api_key_env` a contract names, the secret holding it (`EIA_API_KEY` ->
+`eia-api-key`). Names, never values.
+
+The fetch itself is merx's own `eia_api.fetch_all`, the code the main system runs, so the
+echoed key is removed before landing and a torn read is fetched again (D-037). An error
+message is scrubbed of the key before it is printed. The raw file goes to
+`raw/eia/<dataset>/<fetched_at>Z__fabric.bin`, unpartitioned like the main system's.
+
+With this, every one of the 36 datasets is fetched on Fabric: 31 by Copy activities and
+5 by `nb_fetch_api`.
+
+## D-041: A fetch that fails fails the pipeline run, while bronze still runs (2026-12-19)
+
+**Context.** Bronze depends on every fetch with the condition `Completed`, so one
+unreachable host does not hold back the others (D-035). The pipeline's description said
+the run would still report the failure. It did not: on 2026-12-19 `nb_fetch_api` failed
+on its first cell, nothing was fetched, and the run ended `Succeeded`, with parity looking
+fine because the data it compared was a day old. A run fails only when one of its last
+activities fails, and a failure that a `Completed` dependency has handled is not one.
+
+**Options.** (a) Bronze on `Succeeded`: honest, but one bad host stops every dataset.
+(b) Check the activities' statuses after the run from outside: the scheduled run has no
+outside. (c) A `Fail` activity per fetch, on that fetch's `Failed` path.
+
+**Decision: (c).** `fail_<fetch>` runs only when its fetch failed, and it is a last
+activity, so the run ends `Failed` and names the fetch, while bronze, staged and pit still
+run on whatever did land. When the fetch succeeds its `Fail` activity is skipped, and a
+skipped last activity does not fail a run. A test asserts every fetch has one and that
+nothing depends on them.
+

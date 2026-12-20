@@ -23,12 +23,12 @@ public sources ──(pl_merx_ingest: Copy activities + nb_fetch_api)──▶ F
 | `lh_merx` | A lakehouse with schemas. `Files/raw` mirrors the raw zone's layout; `Files/code` holds merx's code zip, contracts and reference files; `Files/meta` holds the main system's manifest and staged export. |
 | `nb_bronze` | Parses each raw file once with `merx.engine.formats` and appends to `bronze.raw_files` and `bronze.observations`. Incremental and rerunnable. |
 | `nb_staged` | Rebuilds `silver.staged` (the newest direct download per dataset and partition) and, when the export is present, compares it with the main system. |
-| `nb_fetch_api` | Fetches the sources that cap their date range (Elexon, carbon intensity) with merx's own chunked fetch code, one file per source for the current month. |
+| `nb_fetch_api` | Fetches what a Copy activity cannot, with merx's own fetch code: the sources that cap their date range (Elexon, carbon intensity), one file per source for the current month, and the EIA API, whose key it reads from a key vault at run time. |
 | `nb_pit` | Rebuilds `silver.pit`, every version of every value with when it was known and how it ended, from `bronze.observations`, and compares it with merx's own replay of the same raw files. |
-| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, `nb_fetch_api` fetches the date-range APIs, then bronze and staged run. The file lists are generated from the contracts at deploy time. |
+| `pl_merx_ingest` | One ForEach per host fetches every whole-file source into `Files/raw`, `nb_fetch_api` fetches the date-range APIs and the EIA API, then bronze, staged and pit run. A failed fetch still fails the run (D-041). The file lists are generated from the contracts at deploy time. |
 
 What the pipeline fetches and what it does not is explained in
-[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-039 in
+[`sources.py`](src/merx_fabric/sources.py); the design choices are D-034 to D-041 in
 [`docs/DECISIONS.md`](../docs/DECISIONS.md).
 
 ## Running it
@@ -37,10 +37,10 @@ From the repository root, with the main package's virtual environment:
 
 ```bash
 pip install -e fabric          # adds msal, msal-extensions, requests
-# .env: MERX_FABRIC_WORKSPACE, MERX_FABRIC_CAPACITY (see .env.example)
+# .env: MERX_FABRIC_WORKSPACE, MERX_FABRIC_CAPACITY, MERX_FABRIC_KEY_VAULT (see .env.example)
 python -m merx_fabric.cli login          # browser sign-in, cached and encrypted at rest
 python -m merx_fabric.cli setup          # workspace, lakehouse, one HTTP connection per host
-python -m merx_fabric.cli upload-code    # merx's code, contracts, reference files
+python -m merx_fabric.cli upload-code    # merx's code, contracts, reference files, settings.json
 python -m merx_fabric.cli upload-raw <data dir>   # raw/, its manifest, its staged tables
 python -m merx_fabric.cli deploy         # notebooks and the pipeline
 python -m merx_fabric.cli run nb_bronze
@@ -51,5 +51,10 @@ python -m merx_fabric.cli run pl_merx_ingest      # today's files, then bronze a
 ```
 
 The capacity must be running; the tool reports its state and never starts or stops it.
+
+The EIA API key lives in an Azure key vault (D-040). Create one with role-based access,
+give the account that runs the notebooks the *Key Vault Secrets User* role on it (or
+*Secrets Officer*, to also add the secret), add the key as a secret named `eia-api-key`,
+and put the vault's name in `MERX_FABRIC_KEY_VAULT` before `upload-code`.
 After a change to the contracts, `render` regenerates the pipeline file (a test fails
 until it is in step) and `deploy` sends it.

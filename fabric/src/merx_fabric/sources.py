@@ -5,9 +5,9 @@ file. That fits every source published as a whole file at a stable address: EIA'
 spreadsheets, the CFTC's yearly archives, the World Bank's Pink Sheet. It does not fit
 the sources merx assembles from several calls (Elexon and the carbon intensity API cap
 the window they serve, so a month is walked in chunks and merged), nor the EIA API,
-which needs a key in the query string. The chunked sources are fetched by the
-notebook `nb_fetch_api` with merx's own fetch code (D-038); the EIA API still arrives
-only through the raw history copied from the main system, until its key has a vault.
+which needs a key in the query string. Both are fetched by the notebook `nb_fetch_api`
+with merx's own fetch code (D-038); the EIA API key is read from a key vault at run
+time and never stored with the pipeline (D-040).
 
 Each entry names where the bytes go: `raw/<provider>/<dataset>/[<partition>/]`, the
 raw zone's own layout, so a path means the same thing in the lakehouse as on disk. A
@@ -28,21 +28,17 @@ from merx.sources.partitions import CHUNKED_FETCH
 
 #: Formats whose raw file is exactly the bytes at one URL.
 WHOLE_FILE_FORMATS = frozenset({"eia_hist_xls", "cftc_disaggregated", "worldbank_pink_sheet"})
-#: Formats the notebook fetcher assembles from several calls.
-NOTEBOOK_FORMATS = frozenset(CHUNKED_FETCH)
-#: Formats not fetched on Fabric yet, with the reason.
-NOT_FETCHED = {"eia_api_v2": "needs an API key, which belongs in a key vault"}
+#: Formats the notebook fetcher handles: assembled from several calls, or needing a key.
+NOTEBOOK_FORMATS = frozenset(CHUNKED_FETCH) | {"eia_api_v2"}
 
 
 def fetched_by(contract: Contract) -> str:
-    """How Fabric gets a contract's raw files: `copy`, `notebook`, or `not yet`."""
+    """How Fabric gets a contract's raw files: `copy` or `notebook`."""
     fmt = contract.source.format
     if fmt in WHOLE_FILE_FORMATS:
         return "copy"
     if fmt in NOTEBOOK_FORMATS:
         return "notebook"
-    if fmt in NOT_FETCHED:
-        return "not yet"
     raise ValueError(f"{contract.id}: format {fmt} has no route into Fabric")
 
 

@@ -53,6 +53,7 @@ uses them.
 | **Ground truth** | The record of what is actually wrong, against which detectors are scored. In the lab, the manifest of seeded defects. |
 | **Henry Hub** | A natural gas pipeline hub in Erath, Louisiana; its price is the main US natural gas benchmark. |
 | **Idempotent** | Running a step twice gives the same result as running it once. Staging is idempotent: it rebuilds the table from one raw file. |
+| **Key vault (Azure Key Vault)** | An Azure service that stores secrets such as API keys. Code asks for a secret by name at run time, as an identity allowed to read it, so the secret is never written into code, configuration or a pipeline. |
 | **Knowledge time** | The moment a value became known to us. Used to rebuild history "as known then". |
 | **Lakehouse** | A Fabric item holding files (`Files/`) and Delta tables (`Tables/`) in OneLake, readable by Spark and by SQL. |
 | **Livy** | The REST interface for running code in a Spark session, statement by statement. Used here to see a failing notebook cell's error. |

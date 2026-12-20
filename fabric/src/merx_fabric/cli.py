@@ -2,8 +2,9 @@
 
 Configuration comes from the environment (`.env` at the repository root is read the
 same way the main CLI reads it): `MERX_FABRIC_WORKSPACE` and `MERX_FABRIC_CAPACITY`
-name the workspace and the capacity it runs on, and `MERX_FABRIC_TOKEN_CACHE`
-optionally points at an existing sign-in. The capacity must be running: a paused one
+name the workspace and the capacity it runs on, `MERX_FABRIC_KEY_VAULT` names the key
+vault holding API keys, and `MERX_FABRIC_TOKEN_CACHE` optionally points at an existing
+sign-in. The capacity must be running: a paused one
 refuses every call that touches data, and starting it is a decision about money, so
 this tool only reports its state.
 
@@ -110,7 +111,11 @@ def cmd_setup(args: argparse.Namespace) -> int:
 def cmd_upload_code(args: argparse.Namespace) -> int:
     client = FabricClient()
     _require_active(client)
-    bundle.upload_code(_lake(client, _workspace(client)))
+    bundle.upload_code(
+        _lake(client, _workspace(client)),
+        load_contracts(load_reference()),
+        os.environ.get("MERX_FABRIC_KEY_VAULT") or None,
+    )
     return 0
 
 

@@ -8,6 +8,11 @@ the package's source goes up as one zip that the notebook puts on the import pat
 the driver and every executor. Contracts and reference files go up beside it, so the
 notebook reads the same configuration the main system runs on.
 
+**Settings (D-040).** `settings.json` beside the code tells the fetch notebook where its
+secrets live: the key vault's address, and for each environment variable a contract
+reads its key from, the name of the vault secret holding it. Names only, never a value;
+the address comes from the environment rather than the repository.
+
 **Records.** Two exports from the main system's DuckDB database:
 
 * `meta.raw_manifest`, one JSON line per raw file. It is the only place a file's
@@ -35,9 +40,11 @@ from pathlib import Path
 import duckdb
 
 from merx.config import CONTRACTS_DIR, REFERENCE_DIR, REPO_ROOT
+from merx.contracts import Contract
 from merx_fabric.onelake import OneLake
 
 CODE_DIR = "Files/code"
+SETTINGS_PATH = f"{CODE_DIR}/settings.json"
 MANIFEST_PATH = "Files/meta/raw_manifest.jsonl"
 EXPECTED_STAGED_PATH = "Files/meta/expected_staged.parquet"
 EXPECTED_PIT_PATH = "Files/meta/expected_pit.parquet"
@@ -56,15 +63,37 @@ def code_zip(package_dir: Path = REPO_ROOT / "src" / "merx") -> bytes:
     return buffer.getvalue()
 
 
-def upload_code(lake: OneLake, log: Callable[[str], None] = print) -> int:
+def secret_name(env: str) -> str:
+    """The vault secret for an environment variable: `EIA_API_KEY` -> `eia-api-key`.
+    Secret names allow only letters, digits and hyphens."""
+    return env.lower().replace("_", "-")
+
+
+def settings(contracts: list[Contract], key_vault: str | None) -> dict:
+    """What the fetch notebook needs to find its keys: the vault and the secret names."""
+    envs = sorted({c.source.api_key_env for c in contracts if c.source.api_key_env})
+    return {
+        "key_vault_url": f"https://{key_vault}.vault.azure.net/" if key_vault else None,
+        "secrets": {env: secret_name(env) for env in envs},
+    }
+
+
+def upload_code(
+    lake: OneLake,
+    contracts: list[Contract],
+    key_vault: str | None,
+    log: Callable[[str], None] = print,
+) -> int:
     sent = lake.upload_bytes(code_zip(), f"{CODE_DIR}/merx.zip")
     log(f"  {CODE_DIR}/merx.zip: {sent:,} bytes")
-    files = 1
+    lake.upload_bytes(json.dumps(settings(contracts, key_vault), indent=2).encode(), SETTINGS_PATH)
+    log(f"  {SETTINGS_PATH}: key vault {'set' if key_vault else 'not set'}")
+    files = 2
     for directory, pattern in ((CONTRACTS_DIR, "*.yaml"), (REFERENCE_DIR, "*.csv")):
         for path in sorted(directory.glob(pattern)):
             lake.upload(path, f"{CODE_DIR}/{directory.name}/{path.name}")
             files += 1
-    log(f"  {files - 1} contract and reference files")
+    log(f"  {files - 2} contract and reference files")
     return files
 
 
