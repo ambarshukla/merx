@@ -401,11 +401,16 @@ def test_expected_pit_is_merx_own_replay_with_unreadable_files_left_out(tmp_path
 
 
 def test_the_environment_pins_the_duckdb_merx_runs():
-    import duckdb
+    # Compare the two pins, not the installed version: without an exact pin an install
+    # picks up whatever is newest, and the two runtimes drift apart.
+    import tomllib
 
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pins = [d for d in project["project"]["dependencies"] if d.startswith("duckdb")]
+    assert len(pins) == 1 and pins[0].startswith("duckdb=="), pins
     folder = WORKSPACE_DIR / "env_merx.Environment"
     libraries = (folder / "Libraries" / "PublicLibraries" / "environment.yml").read_text()
-    assert f"duckdb=={duckdb.__version__}" in libraries
+    assert pins[0] in libraries
 
 
 def test_the_checks_notebook_runs_in_the_environment():

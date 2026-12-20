@@ -1148,3 +1148,10 @@ blocked, the same datasets for the same reasons.
 same exports locally). On Fabric's own silver tables: 31 pass / 2 warn / 3 blocked as
 predicted, 204 check results, 33 datasets in `gold.published`.
 
+
+**DuckDB pinned exactly.** CI failed on the environment test: `pyproject.toml` asked only
+for `duckdb>=1.5`, so CI and the server had installed 2.0.1 while the environment (and
+this machine) had 1.5.6. The environment did not, in fact, pin "the version merx runs".
+`pyproject.toml` now pins `duckdb==2.0.1` (what the server already runs), the environment
+installs the same, and the test compares the two pins instead of the installed version.
+All tests pass on 2.0.1, including the gate rebuilt from a fixture.

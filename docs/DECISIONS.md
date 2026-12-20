@@ -1161,7 +1161,9 @@ to `gold.check_results` and every decision to `gold.publications`, and replaces 
 publishable dataset's rows in `gold.published`; a blocked dataset keeps its previous
 publication, as on the main system. The data is small (under 300,000 rows), so one
 machine is enough. The deployer publishes an environment only when its files change,
-since publishing takes minutes.
+since publishing takes minutes. `pyproject.toml` pins DuckDB exactly (`==`, not `>=`),
+and a test keeps the environment's pin equal to it: with a floor only, the server and CI
+had quietly moved to a newer DuckDB than the environment installed.
 
 **Parity.** `upload-raw` runs the same function over the exports it uploads (staged rows,
 history, accepted withdrawals) on that day and uploads the answer; `nb_checks` runs it
